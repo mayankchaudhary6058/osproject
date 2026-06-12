@@ -9,6 +9,7 @@ public class Main {
         System.out.println(input + ": command not found");
    	 while (true) {
             System.out.print("$ ");
+
             String input = scanner.nextLine();
             System.out.println(input + ": command not found");
         }
