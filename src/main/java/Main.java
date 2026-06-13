@@ -1,8 +1,8 @@
-import java.io.*;
-import java.util.*;
+import java.io.File;
+import java.util.Scanner;
 
 public class Main {
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
 
         Scanner sc = new Scanner(System.in);
 
@@ -12,7 +12,7 @@ public class Main {
             String input = sc.nextLine();
 
             // exit
-            if (input.equals("exit 0")) {
+            if (input.equals("exit") || input.equals("exit 0")) {
                 break;
             }
 
@@ -32,22 +32,16 @@ public class Main {
                         || cmd.equals("type")) {
 
                     System.out.println(cmd + " is a shell builtin");
-                }
-                else {
+                } else {
 
-                    String pathEnv = System.getenv("PATH");
-                    String[] paths = pathEnv.split(":");
-
+                    String[] paths = System.getenv("PATH").split(":");
                     boolean found = false;
 
-                    for (String path : paths) {
-
+                     for (String path : paths) {
                         File file = new File(path, cmd);
 
                         if (file.exists() && file.canExecute()) {
-                            System.out.println(
-                                    cmd + " is " + file.getAbsolutePath()
-                            );
+                            System.out.println(cmd + " is " + file.getAbsolutePath());
                             found = true;
                             break;
                         }
