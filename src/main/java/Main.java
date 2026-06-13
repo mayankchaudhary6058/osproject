@@ -1,35 +1,70 @@
-import java.util.Scanner;
+import java.io.*;
+import java.util.*;
 
 public class Main {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
 
-        Scanner scanner = new Scanner(System.in);
+        Scanner sc = new Scanner(System.in);
 
         while (true) {
             System.out.print("$ ");
 
-            String input = scanner.nextLine();
+            String input = sc.nextLine();
 
-            if (input.equals("exit")) {
+            // exit
+            if (input.equals("exit 0")) {
                 break;
-            } else if (input.startsWith("echo ")) {
+            }
+
+            // echo
+            else if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
-            } else if (input.startsWith("type ")) {
+            }
+
+            // type
+            else if (input.startsWith("type ")) {
 
                 String cmd = input.substring(5);
 
-                if (cmd.equals("echo") ||
-                    cmd.equals("exit") ||
-                    cmd.equals("type")) {
+                // builtin commands
+                if (cmd.equals("echo")
+                        || cmd.equals("exit")
+                        || cmd.equals("type")) {
 
                     System.out.println(cmd + " is a shell builtin");
-                } else {
-                    System.out.println(cmd + ": not found");
                 }
+                else {
 
-            } else {
+                    String pathEnv = System.getenv("PATH");
+                    String[] paths = pathEnv.split(":");
+
+                    boolean found = false;
+
+                    for (String path : paths) {
+
+                        File file = new File(path, cmd);
+
+                        if (file.exists() && file.canExecute()) {
+                            System.out.println(
+                                    cmd + " is " + file.getAbsolutePath()
+                            );
+                            found = true;
+                            break;
+                        }
+                    }
+
+                    if (!found) {
+                        System.out.println(cmd + ": not found");
+                    }
+                }
+            }
+
+            // unknown command
+            else {
                 System.out.println(input + ": command not found");
             }
         }
+
+        sc.close();
     }
 }
