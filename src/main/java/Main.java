@@ -16,6 +16,7 @@ public class Main {
         while (true) {
 
             System.out.print("$ ");
+
             if (!sc.hasNextLine()) break;
 
             String input = sc.nextLine();
@@ -33,7 +34,7 @@ public class Main {
             }
 
             if (cmd.equals("cd")) {
-                handleCd(parts);
+                cd(parts);
                 continue;
             }
 
@@ -43,7 +44,7 @@ public class Main {
             }
 
             if (cmd.equals("type")) {
-                handleType(parts);
+                type(parts);
                 continue;
             }
 
@@ -52,7 +53,7 @@ public class Main {
     }
 
     // ---------------- CD ----------------
-    static void handleCd(List<String> parts) {
+    static void cd(List<String> parts) {
 
         if (parts.size() < 2) return;
 
@@ -77,7 +78,7 @@ public class Main {
     }
 
     // ---------------- TYPE ----------------
-    static void handleType(List<String> parts) {
+    static void type(List<String> parts) {
 
         String name = parts.get(1);
 
@@ -98,6 +99,7 @@ public class Main {
     }
 
     static String findExe(String cmd) {
+
         String path = System.getenv("PATH");
         if (path == null) return null;
 
@@ -110,7 +112,7 @@ public class Main {
         return null;
     }
 
-    // ---------------- EXTERNAL COMMAND + REDIRECTION FIX ----------------
+    // ---------------- EXECUTION + REDIRECTION FIX ----------------
     static void runExternal(List<String> parts) {
 
         List<String> cmd = new ArrayList<>();
@@ -146,19 +148,20 @@ public class Main {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(currentDir.toFile());
 
-            Process p = pb.start();
+            Process process = pb.start();
 
-            String stdout = new String(p.getInputStream().readAllBytes());
-            String stderr = new String(p.getErrorStream().readAllBytes());
+            String stdout = new String(process.getInputStream().readAllBytes());
+            String stderr = new String(process.getErrorStream().readAllBytes());
 
-            p.waitFor();
+            process.waitFor();
 
-            // ALWAYS print stderr (IMPORTANT)
+            // ALWAYS print stderr
             if (!stderr.isEmpty()) {
                 System.out.print(stderr);
             }
 
-            // redirect stdout OR print normally
+            // IMPORTANT RULE:
+            // stdout either goes to file OR terminal — NEVER both
             if (outFile != null) {
                 Files.writeString(Paths.get(outFile), stdout);
             } else {
@@ -170,7 +173,7 @@ public class Main {
         }
     }
 
-    // ---------------- PARSER (quotes + backslash basic) ----------------
+    // ---------------- PARSER (quotes + escape safe) ----------------
     static List<String> parse(String input) {
 
         List<String> args = new ArrayList<>();
@@ -220,3 +223,4 @@ public class Main {
         return args;
     }
 }
+
