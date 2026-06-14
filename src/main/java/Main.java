@@ -1,4 +1,4 @@
-import java.io.*;
+kimport java.io.*;
 import java.nio.file.*;
 import java.util.*;
 
@@ -22,7 +22,7 @@ public class Main {
 
             if (parts.isEmpty()) continue;
 
-            // ---------------- HANDLE REDIRECTION ----------------
+            // ---------------- REDIRECTION PARSE ----------------
             List<String> cmdParts = new ArrayList<>();
             String outputFile = null;
 
@@ -39,7 +39,6 @@ public class Main {
             }
 
             String command = cmdParts.get(0);
-
             String output = null;
 
             try {
@@ -114,7 +113,7 @@ public class Main {
                     }
                 }
 
-                // ---------------- EXTERNAL COMMANDS ----------------
+                // ---------------- EXTERNAL COMMAND ----------------
                 else {
 
                     String exec = findExecutable(command);
@@ -131,19 +130,22 @@ public class Main {
                         Process p = pb.start();
 
                         BufferedReader reader =
-                                new BufferedReader(new InputStreamReader(p.getInputStream()));
+                                new BufferedReader(
+                                        new InputStreamReader(p.getInputStream()));
 
                         StringBuilder sb = new StringBuilder();
                         String line;
 
                         while ((line = reader.readLine()) != null) {
-                            sb.append(line);
+                            sb.append(line).append("\n");
                         }
 
                         p.waitFor();
-                        output = sb.toString();
 
-                    } else {
+                        output = sb.toString().stripTrailing();
+                    }
+
+                    else {
                         output = input + ": command not found";
                     }
                 }
@@ -152,12 +154,7 @@ public class Main {
                 if (output != null) {
 
                     if (outputFile != null) {
-
-                        Files.writeString(
-                                Paths.get(outputFile),
-                                output
-                        );
-
+                        Files.writeString(Paths.get(outputFile), output);
                     } else {
                         System.out.println(output);
                     }
@@ -169,7 +166,7 @@ public class Main {
         }
     }
 
-    // ---------------- FIND EXEC ----------------
+    // ---------------- EXEC FINDER ----------------
     private static String findExecutable(String command) {
 
         String pathEnv = System.getenv("PATH");
@@ -189,7 +186,7 @@ public class Main {
         return null;
     }
 
-    // ---------------- PARSER ----------------
+    // ---------------- PARSER (QUOTES + BACKSLASH FULL) ----------------
     private static List<String> parseArguments(String input) {
 
         List<String> args = new ArrayList<>();
@@ -202,6 +199,7 @@ public class Main {
 
             char c = input.charAt(i);
 
+            // BACKSLASH
             if (c == '\\') {
 
                 if (inSingle) {
@@ -233,16 +231,19 @@ public class Main {
                 continue;
             }
 
+            // SINGLE QUOTES
             if (c == '\'' && !inDouble) {
                 inSingle = !inSingle;
                 continue;
             }
 
+            // DOUBLE QUOTES
             if (c == '"' && !inSingle) {
                 inDouble = !inDouble;
                 continue;
             }
 
+            // SPLIT
             if (Character.isWhitespace(c) && !inSingle && !inDouble) {
 
                 if (current.length() > 0) {
