@@ -4,63 +4,55 @@ import java.util.*;
 
 public class Main {
 
-    private static Path currentDirectory =
-            Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+    private static Path currentDir =
+            Paths.get(System.getProperty("user.dir"))
+                    .toAbsolutePath()
+                    .normalize();
 
     public static void main(String[] args) throws Exception {
 
-        Scanner scanner = new Scanner(System.in);
+        Scanner sc = new Scanner(System.in);
 
         while (true) {
 
             System.out.print("$ ");
-            String input;
 
-            if (!scanner.hasNextLine()) break;
-            input = scanner.nextLine();
+            if (!sc.hasNextLine()) break;
+            String input = sc.nextLine();
 
             List<String> parts = parse(input);
-
             if (parts.isEmpty()) continue;
 
             String cmd = parts.get(0);
 
-            // exit
-            if (cmd.equals("exit")) {
-                return;
-            }
+            if (cmd.equals("exit")) return;
 
-            // echo
-            if (cmd.equals("echo")) {
-                handleEcho(parts, null);
-                continue;
-            }
-
-            // pwd
             if (cmd.equals("pwd")) {
-                System.out.println(currentDirectory);
+                System.out.println(currentDir);
                 continue;
             }
 
-            // cd
             if (cmd.equals("cd")) {
-                handleCd(parts);
+                cd(parts);
                 continue;
             }
 
-            // type
+            if (cmd.equals("echo")) {
+                echo(parts);
+                continue;
+            }
+
             if (cmd.equals("type")) {
-                handleType(parts);
+                type(parts);
                 continue;
             }
 
-            // external command
-            runExternal(parts);
+            runCommand(parts);
         }
     }
 
     // ---------------- CD ----------------
-    static void handleCd(List<String> parts) {
+    static void cd(List<String> parts) {
         if (parts.size() < 2) return;
 
         String dir = parts.get(1);
@@ -71,22 +63,25 @@ public class Main {
         } else if (Paths.get(dir).isAbsolute()) {
             target = Paths.get(dir);
         } else {
-            target = currentDirectory.resolve(dir);
+            target = currentDir.resolve(dir);
         }
 
         target = target.normalize();
 
         if (Files.exists(target) && Files.isDirectory(target)) {
-            currentDirectory = target;
+            currentDir = target;
         } else {
             System.out.println("cd: " + dir + ": No such file or directory");
         }
     }
 
-    // ---------------- TYPE ----------------
-    static void handleType(List<String> parts) {
+    // ---------------- ECHO ----------------
+    static void echo(List<String> parts) {
+        System.out.println(String.join(" ", parts.subList(1, parts.size())));
+    }
 
-        if (parts.size() < 2) return;
+    // ---------------- TYPE ----------------
+    static void type(List<String> parts) {
 
         String name = parts.get(1);
 
@@ -97,20 +92,20 @@ public class Main {
             return;
         }
 
-        String path = findExe(name);
+        String exe = findExe(name);
 
-        if (path != null) {
-            System.out.println(name + " is " + path);
+        if (exe != null) {
+            System.out.println(name + " is " + exe);
         } else {
             System.out.println(name + ": not found");
         }
     }
 
     static String findExe(String cmd) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null) return null;
+        String path = System.getenv("PATH");
+        if (path == null) return null;
 
-        for (String p : pathEnv.split(File.pathSeparator)) {
+        for (String p : path.split(File.pathSeparator)) {
             Path candidate = Paths.get(p, cmd);
             if (Files.exists(candidate) && Files.isExecutable(candidate)) {
                 return candidate.toString();
@@ -119,43 +114,28 @@ public class Main {
         return null;
     }
 
-    // ---------------- ECHO ----------------
-    static void handleEcho(List<String> parts, BufferedWriter out) throws Exception {
+    // ---------------- COMMAND RUNNER (FIXED REDIRECTION) ----------------
+    static void runCommand(List<String> parts) {
 
-        String output = String.join(" ", parts.subList(1, parts.size()));
-
-        if (out != null) {
-            out.write(output);
-            out.newLine();
-            out.flush();
-        } else {
-            System.out.println(output);
-        }
-    }
-
-    // ---------------- EXECUTION ----------------
-    static void runExternal(List<String> parts) {
-
-        // redirection handling
-        boolean redirect = false;
-        String file = null;
-
-        List<String> args = new ArrayList<>();
+        List<String> cmdParts = new ArrayList<>();
+        String outputFile = null;
 
         for (int i = 0; i < parts.size(); i++) {
 
             String p = parts.get(i);
 
             if (p.equals(">") || p.equals("1>")) {
-                redirect = true;
-                file = parts.get(i + 1);
-                break;
+                if (i + 1 < parts.size()) {
+                    outputFile = parts.get(i + 1);
+                    i++; // skip filename
+                }
+                continue;
             }
 
-            args.add(p);
+            cmdParts.add(p);
         }
 
-        String exeName = args.get(0);
+        String exeName = cmdParts.get(0);
         String exePath = findExe(exeName);
 
         if (exePath == null) {
@@ -163,37 +143,28 @@ public class Main {
             return;
         }
 
-        args.set(0, exePath);
+        cmdParts.set(0, exePath);
 
         try {
 
-            ProcessBuilder pb = new ProcessBuilder(args);
-            pb.directory(currentDirectory.toFile());
+            ProcessBuilder pb = new ProcessBuilder(cmdParts);
+            pb.directory(currentDir.toFile());
 
             Process process = pb.start();
 
-            InputStream in = process.getInputStream();
-            InputStream err = process.getErrorStream();
-
-            ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
-            ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
-
-            in.transferTo(outBytes);
-            err.transferTo(errBytes);
+            String stdout = new String(process.getInputStream().readAllBytes());
+            String stderr = new String(process.getErrorStream().readAllBytes());
 
             process.waitFor();
 
-            String stdout = outBytes.toString();
-            String stderr = errBytes.toString();
-
-            // print stderr always (IMPORTANT)
+            // ALWAYS print stderr to terminal
             if (!stderr.isEmpty()) {
                 System.out.print(stderr);
             }
 
-            // redirect stdout if needed
-            if (redirect && file != null) {
-                Files.writeString(Paths.get(file), stdout);
+            // redirect stdout ONLY
+            if (outputFile != null) {
+                Files.writeString(Paths.get(outputFile), stdout);
             } else {
                 System.out.print(stdout);
             }
@@ -217,7 +188,6 @@ public class Main {
 
             char c = input.charAt(i);
 
-            // backslash handling
             if (!inSingle && c == '\\' && !escape) {
                 escape = true;
                 continue;
@@ -229,7 +199,6 @@ public class Main {
                 continue;
             }
 
-            // quotes
             if (c == '\'' && !inDouble) {
                 inSingle = !inSingle;
                 continue;
@@ -240,7 +209,6 @@ public class Main {
                 continue;
             }
 
-            // whitespace split
             if (Character.isWhitespace(c) && !inSingle && !inDouble) {
                 if (cur.length() > 0) {
                     args.add(cur.toString());
@@ -256,4 +224,3 @@ public class Main {
         return args;
     }
 }
-
