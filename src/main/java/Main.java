@@ -10,7 +10,26 @@ public class Main {
 
     // Background job tracking
     private static int nextJobNumber = 1;
-    private static final List<long[]> bgJobs = new ArrayList<>(); // [jobNum, pid]
+
+    static class Job {
+        int jobNum;
+        long pid;
+        String command;   // original command string e.g. "sleep 5"
+        Process process;
+
+        Job(int jobNum, long pid, String command, Process process) {
+            this.jobNum  = jobNum;
+            this.pid     = pid;
+            this.command = command;
+            this.process = process;
+        }
+
+        boolean isRunning() {
+            return process.isAlive();
+        }
+    }
+
+    private static final List<Job> bgJobs = new ArrayList<>();
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
@@ -100,7 +119,16 @@ public class Main {
                     }
 
                 } else if (cmd.equals("jobs")) {
-                    // Empty for now — background job listing covered in later stages
+                    // Print all known jobs with their current status
+                    Iterator<Job> it = bgJobs.iterator();
+                    while (it.hasNext()) {
+                        Job job = it.next();
+                        String status = job.isRunning() ? "Running" : "Done";
+                        outStream.println("[" + job.jobNum + "] " + status + " " + job.command);
+                        outStream.flush();
+                        // Remove Done jobs after reporting them
+                        if (!job.isRunning()) it.remove();
+                    }
 
                 } else if (cmd.equals("cd")) {
                     String dir = parsed.args.size() > 1 ? parsed.args.get(1) : System.getenv("HOME");
@@ -121,7 +149,7 @@ public class Main {
                     }
 
                 } else {
-                    runExternal(parsed.args, outStream, errStream, parsed.background);
+                    runExternal(parsed.args, outStream, errStream, parsed.background, parsed.originalLine);
                 }
             } finally {
                 if (fosOut != null) { outStream.flush(); fosOut.close(); }
@@ -131,7 +159,7 @@ public class Main {
     }
 
     private static void runExternal(List<String> args, PrintStream outStream, PrintStream errStream,
-                                    boolean background)
+                                    boolean background, String originalLine)
             throws IOException, InterruptedException {
 
         String cmd = args.get(0);
@@ -149,13 +177,18 @@ public class Main {
         Process process = pb.start();
 
         if (background) {
-            // Get PID via ProcessHandle (Java 9+)
             long pid = process.pid();
             int jobNum = nextJobNumber++;
+
+            // Build the command string for jobs display (args without &)
+            String cmdStr = String.join(" ", args);
+
+            bgJobs.add(new Job(jobNum, pid, cmdStr, process));
+
             System.out.println("[" + jobNum + "] " + pid);
             System.out.flush();
 
-            // Drain streams in daemon threads so the process isn't blocked
+            // Drain streams in daemon threads so the process isn't blocked on pipe buffers
             Thread t1 = new Thread(() -> {
                 try (InputStream is = process.getInputStream()) {
                     byte[] buf = new byte[4096];
@@ -172,7 +205,6 @@ public class Main {
             t2.setDaemon(true);
             t1.start();
             t2.start();
-            // Do NOT wait — return immediately so the prompt comes back
             return;
         }
 
@@ -225,18 +257,20 @@ public class Main {
         boolean stdoutAppend;
         String stderrFile;
         boolean stderrAppend;
-        boolean background;   // true when & was the last token
+        boolean background;
+        String originalLine;  // command string without & and redirections, for jobs display
 
         ParsedCommand(List<String> args,
                       String stdoutFile, boolean stdoutAppend,
                       String stderrFile, boolean stderrAppend,
-                      boolean background) {
+                      boolean background, String originalLine) {
             this.args         = args;
             this.stdoutFile   = stdoutFile;
             this.stdoutAppend = stdoutAppend;
             this.stderrFile   = stderrFile;
             this.stderrAppend = stderrAppend;
             this.background   = background;
+            this.originalLine = originalLine;
         }
     }
 
@@ -286,18 +320,15 @@ public class Main {
                 continue;
             }
 
-            // '&' as a standalone token — background operator
+            // '&' — background operator
             if (c == '&') {
-                // peek: if next non-ws is end-of-line, this is the background operator
                 int j = i + 1;
                 while (j < len && Character.isWhitespace(line.charAt(j))) j++;
                 if (j >= len) {
-                    i++; // consume &
-                    // signal background via sentinel; handled after loop
+                    i++;
                     args.add("&");
                     break;
                 }
-                // Otherwise treat & as a literal token character (rare, but safe)
                 args.add("&");
                 i++;
                 continue;
@@ -315,7 +346,10 @@ public class Main {
             background = true;
         }
 
-        return new ParsedCommand(args, stdoutFile, stdoutAppend, stderrFile, stderrAppend, background);
+        String originalLine = String.join(" ", args);
+
+        return new ParsedCommand(args, stdoutFile, stdoutAppend, stderrFile, stderrAppend,
+                                 background, originalLine);
     }
 
     static class TokenResult {
@@ -359,7 +393,7 @@ public class Main {
             } else if (c == '>') {
                 break;
             } else if (c == '&') {
-                break; // & is its own token, stop current token
+                break;
             } else if (Character.isDigit(c) && i + 1 < len && line.charAt(i + 1) == '>') {
                 break;
             } else {
