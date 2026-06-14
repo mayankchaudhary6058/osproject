@@ -1,108 +1,43 @@
-import java.io.File;
-import java.util.Scanner;
+import java.io.*;
+import java.nio.file.*;
 
 public class Main {
-    public static void main(String[] args) throws Exception {
-        Scanner scanner = new Scanner(System.in);
+    public static void main(String[] args) throws IOException {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
+        Path currentDir = Path.of(System.getProperty("user.home")).toAbsolutePath().normalize();
+        String line;
 
-        while (true) {
-            System.out.print("$ ");
-            String input = scanner.nextLine();
+        while ((line = reader.readLine()) != null) {
+            line = line.trim();
 
-            if (input.equals("exit") || input.equals("exit 0")) {
-                break;
-            }
+            if (line.equals("exit 0")) {
+                System.exit(0);
 
-            if (input.startsWith("echo ")) {
-                System.out.println(input.substring(5));
-            } else if (input.equals("pwd")) {
-                System.out.println(System.getProperty("user.dir"));
-            } else if (input.startsWith("cd ")) {
-                String path = input.substring(3).trim();
+            } else if (line.startsWith("cd ")) {
+                String arg = line.substring(3).trim();
 
-                File target;
+                // Handle ~ (home directory)
+                if (arg.equals("~") || arg.startsWith("~/")) {
+                    String home = System.getProperty("user.home");
+                    arg = arg.equals("~") ? home : home + arg.substring(1);
+                }
 
-                if (path.startsWith("/")) {
-                    target = new File(path);
+                // Resolve absolute OR relative path against currentDir
+                Path newPath = currentDir.resolve(arg).normalize();
+
+                if (Files.isDirectory(newPath)) {
+                    currentDir = newPath;
                 } else {
-                    target = new File(System.getProperty("user.dir"), path);
+                    System.err.println("cd: " + arg + ": No such file or directory");
                 }
 
-                target = target.getCanonicalFile();
+            } else if (line.equals("pwd")) {
+                System.out.println(currentDir);
 
-                if (target.exists() && target.isDirectory()) {
-                    System.setProperty("user.dir", target.getAbsolutePath());
-                } else {
-                    System.out.println("cd: " + path + ": No such file or directory");
-                }
-
-            } else if (input.startsWith("type ")) {
-                String cmd = input.substring(5);
-
-                if (cmd.equals("echo")
-                        || cmd.equals("exit")
-                        || cmd.equals("type")
-                        || cmd.equals("pwd")
-                        || cmd.equals("cd")) {
-
-                    System.out.println(cmd + " is a shell builtin");
-                } else {
-                    String pathEnv = System.getenv("PATH");
-                    boolean found = false;
-
-                    if (pathEnv != null) {
-                        String[] paths = pathEnv.split(":");
-
-                        for (String path : paths) {
-                            File file = new File(path, cmd);
-
-                            if (file.exists() && file.canExecute()) {
-                                System.out.println(cmd + " is " + file.getAbsolutePath());
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (!found) {
-                        System.out.println(cmd + ": not found");
-                    }
-                }
-            } else {
-                String[] parts = input.split(" ");
-                String command = parts[0];
-
-                String pathEnv = System.getenv("PATH");
-                boolean found = false;
-
-                if (pathEnv != null) {
-                    String[] paths = pathEnv.split(":");
-
-                    for (String path : paths) {
-                        File executable = new File(path, command);
-
-                        if (executable.exists() && executable.canExecute()) {
-                            found = true;
-
-                            parts[0] = executable.getAbsolutePath();
-
-                            ProcessBuilder pb = new ProcessBuilder(parts);
-                            pb.inheritIO();
-
-                            Process process = pb.start();
-                            process.waitFor();
-
-                            break;
-                        }
-                    }
-                }
-
-                if (!found) {
-                    System.out.println(input + ": command not found");
-                }
+            } else if (!line.isEmpty()) {
+                // Handle other commands (echo, type, etc.) if needed
+                System.err.println(line.split(" ")[0] + ": command not found");
             }
         }
-
-        scanner.close();
     }
 }
