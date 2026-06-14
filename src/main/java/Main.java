@@ -19,9 +19,10 @@ public class Main {
             String input = scanner.nextLine();
 
             List<String> parts = parseArguments(input);
+
             if (parts.isEmpty()) continue;
 
-            // ---------------- REDIRECTION PARSING ----------------
+            // ---------------- REDIRECTION PARSE ----------------
             List<String> cmdParts = new ArrayList<>();
             String outputFile = null;
 
@@ -42,20 +43,22 @@ public class Main {
 
             try {
 
-                // ---------------- BUILTINS ----------------
+                // ---------------- EXIT ----------------
                 if (command.equals("exit")) {
                     System.exit(0);
                 }
 
+                // ---------------- ECHO ----------------
                 else if (command.equals("echo")) {
-                    output = String.join(" ",
-                            cmdParts.subList(1, cmdParts.size()));
+                    output = String.join(" ", cmdParts.subList(1, cmdParts.size()));
                 }
 
+                // ---------------- PWD ----------------
                 else if (command.equals("pwd")) {
                     output = currentDirectory.toString();
                 }
 
+                // ---------------- CD ----------------
                 else if (command.equals("cd")) {
 
                     String dir = cmdParts.size() > 1 ? cmdParts.get(1) : "";
@@ -80,13 +83,15 @@ public class Main {
                         currentDirectory = target;
                     } else {
                         System.out.println("cd: " + dir + ": No such file or directory");
-                        output = null;
                     }
                 }
 
+                // ---------------- TYPE ----------------
                 else if (command.equals("type")) {
 
-                    String cmd = cmdParts.size() > 1 ? cmdParts.get(1) : "";
+                    if (cmdParts.size() < 2) continue;
+
+                    String cmd = cmdParts.get(1);
 
                     if (cmd.equals("echo") || cmd.equals("exit")
                             || cmd.equals("type") || cmd.equals("pwd")
@@ -125,16 +130,27 @@ public class Main {
 
                     Process process = pb.start();
 
-                    // IMPORTANT: stdout only (stderr stays on terminal automatically)
-                    BufferedReader reader =
+                    // ---------------- STDOUT ----------------
+                    BufferedReader outReader =
                             new BufferedReader(
                                     new InputStreamReader(process.getInputStream()));
+
+                    // ---------------- STDERR ----------------
+                    BufferedReader errReader =
+                            new BufferedReader(
+                                    new InputStreamReader(process.getErrorStream()));
 
                     StringBuilder sb = new StringBuilder();
                     String line;
 
-                    while ((line = reader.readLine()) != null) {
+                    // capture stdout
+                    while ((line = outReader.readLine()) != null) {
                         sb.append(line).append("\n");
+                    }
+
+                    // print stderr immediately (IMPORTANT FIX)
+                    while ((line = errReader.readLine()) != null) {
+                        System.out.println(line);
                     }
 
                     process.waitFor();
@@ -148,10 +164,7 @@ public class Main {
                 if (output != null) {
 
                     if (outputFile != null) {
-                        Files.writeString(
-                                Paths.get(outputFile),
-                                output
-                        );
+                        Files.writeString(Paths.get(outputFile), output);
                     } else {
                         System.out.println(output);
                     }
@@ -163,7 +176,7 @@ public class Main {
         }
     }
 
-    // ---------------- PATH FINDER ----------------
+    // ---------------- EXEC FINDER ----------------
     private static String findExecutable(String command) {
 
         String pathEnv = System.getenv("PATH");
@@ -183,7 +196,7 @@ public class Main {
         return null;
     }
 
-    // ---------------- ARG PARSER (quotes + backslash) ----------------
+    // ---------------- PARSER (FULL QUOTES + BACKSLASH) ----------------
     private static List<String> parseArguments(String input) {
 
         List<String> args = new ArrayList<>();
@@ -196,7 +209,6 @@ public class Main {
 
             char c = input.charAt(i);
 
-            // BACKSLASH
             if (c == '\\') {
 
                 if (inSingle) {
@@ -221,22 +233,20 @@ public class Main {
                     current.append(input.charAt(i + 1));
                     i++;
                 }
+
                 continue;
             }
 
-            // SINGLE QUOTES
             if (c == '\'' && !inDouble) {
                 inSingle = !inSingle;
                 continue;
             }
 
-            // DOUBLE QUOTES
             if (c == '"' && !inSingle) {
                 inDouble = !inDouble;
                 continue;
             }
 
-            // SPLIT
             if (Character.isWhitespace(c) && !inSingle && !inDouble) {
 
                 if (current.length() > 0) {
