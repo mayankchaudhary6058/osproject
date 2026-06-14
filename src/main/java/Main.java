@@ -16,11 +16,11 @@ public class Main {
         while (true) {
 
             System.out.print("$ ");
-
             if (!sc.hasNextLine()) break;
-            String input = sc.nextLine();
 
+            String input = sc.nextLine();
             List<String> parts = parse(input);
+
             if (parts.isEmpty()) continue;
 
             String cmd = parts.get(0);
@@ -33,26 +33,27 @@ public class Main {
             }
 
             if (cmd.equals("cd")) {
-                cd(parts);
+                handleCd(parts);
                 continue;
             }
 
             if (cmd.equals("echo")) {
-                echo(parts);
+                System.out.println(String.join(" ", parts.subList(1, parts.size())));
                 continue;
             }
 
             if (cmd.equals("type")) {
-                type(parts);
+                handleType(parts);
                 continue;
             }
 
-            runCommand(parts);
+            runExternal(parts);
         }
     }
 
     // ---------------- CD ----------------
-    static void cd(List<String> parts) {
+    static void handleCd(List<String> parts) {
+
         if (parts.size() < 2) return;
 
         String dir = parts.get(1);
@@ -75,13 +76,8 @@ public class Main {
         }
     }
 
-    // ---------------- ECHO ----------------
-    static void echo(List<String> parts) {
-        System.out.println(String.join(" ", parts.subList(1, parts.size())));
-    }
-
     // ---------------- TYPE ----------------
-    static void type(List<String> parts) {
+    static void handleType(List<String> parts) {
 
         String name = parts.get(1);
 
@@ -106,19 +102,19 @@ public class Main {
         if (path == null) return null;
 
         for (String p : path.split(File.pathSeparator)) {
-            Path candidate = Paths.get(p, cmd);
-            if (Files.exists(candidate) && Files.isExecutable(candidate)) {
-                return candidate.toString();
+            Path c = Paths.get(p, cmd);
+            if (Files.exists(c) && Files.isExecutable(c)) {
+                return c.toString();
             }
         }
         return null;
     }
 
-    // ---------------- COMMAND RUNNER (FIXED REDIRECTION) ----------------
-    static void runCommand(List<String> parts) {
+    // ---------------- EXTERNAL COMMAND + REDIRECTION FIX ----------------
+    static void runExternal(List<String> parts) {
 
-        List<String> cmdParts = new ArrayList<>();
-        String outputFile = null;
+        List<String> cmd = new ArrayList<>();
+        String outFile = null;
 
         for (int i = 0; i < parts.size(); i++) {
 
@@ -126,45 +122,45 @@ public class Main {
 
             if (p.equals(">") || p.equals("1>")) {
                 if (i + 1 < parts.size()) {
-                    outputFile = parts.get(i + 1);
-                    i++; // skip filename
+                    outFile = parts.get(i + 1);
+                    i++;
                 }
                 continue;
             }
 
-            cmdParts.add(p);
+            cmd.add(p);
         }
 
-        String exeName = cmdParts.get(0);
-        String exePath = findExe(exeName);
+        String exe = cmd.get(0);
+        String path = findExe(exe);
 
-        if (exePath == null) {
+        if (path == null) {
             System.out.println(String.join(" ", parts) + ": command not found");
             return;
         }
 
-        cmdParts.set(0, exePath);
+        cmd.set(0, path);
 
         try {
 
-            ProcessBuilder pb = new ProcessBuilder(cmdParts);
+            ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(currentDir.toFile());
 
-            Process process = pb.start();
+            Process p = pb.start();
 
-            String stdout = new String(process.getInputStream().readAllBytes());
-            String stderr = new String(process.getErrorStream().readAllBytes());
+            String stdout = new String(p.getInputStream().readAllBytes());
+            String stderr = new String(p.getErrorStream().readAllBytes());
 
-            process.waitFor();
+            p.waitFor();
 
-            // ALWAYS print stderr to terminal
+            // ALWAYS print stderr (IMPORTANT)
             if (!stderr.isEmpty()) {
                 System.out.print(stderr);
             }
 
-            // redirect stdout ONLY
-            if (outputFile != null) {
-                Files.writeString(Paths.get(outputFile), stdout);
+            // redirect stdout OR print normally
+            if (outFile != null) {
+                Files.writeString(Paths.get(outFile), stdout);
             } else {
                 System.out.print(stdout);
             }
@@ -174,7 +170,7 @@ public class Main {
         }
     }
 
-    // ---------------- PARSER ----------------
+    // ---------------- PARSER (quotes + backslash basic) ----------------
     static List<String> parse(String input) {
 
         List<String> args = new ArrayList<>();
