@@ -1,8 +1,8 @@
-import java.io.File;
-import java.util.Scanner;
+import java.io.*;
+import java.util.*;
 
 public class Main {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
@@ -43,12 +43,54 @@ public class Main {
                         || cmd.equals("cd")) {
                     System.out.println(cmd + " is a shell builtin");
                 } else {
-                    System.out.println(cmd + ": not found");
+                    String pathEnv = System.getenv("PATH");
+                    String[] paths = pathEnv.split(":");
+
+                    boolean found = false;
+
+                    for (String path : paths) {
+                        File file = new File(path, cmd);
+
+                        if (file.exists() && file.canExecute()) {
+                            System.out.println(cmd + " is " + file.getAbsolutePath());
+                            found = true;
+                            break;
+                        }
+                    }
+
+                    if (!found) {
+                        System.out.println(cmd + ": not found");
+                    }
                 }
             }
 
             else {
-                System.out.println(input + ": command not found");
+                String[] parts = input.split(" ");
+                String command = parts[0];
+
+                String pathEnv = System.getenv("PATH");
+                String[] paths = pathEnv.split(":");
+
+                boolean found = false;
+
+                for (String path : paths) {
+                    File file = new File(path, command);
+
+                    if (file.exists() && file.canExecute()) {
+                        found = true;
+
+                        ProcessBuilder pb = new ProcessBuilder(parts);
+                        pb.inheritIO();
+                        Process process = pb.start();
+                        process.waitFor();
+
+                        break;
+                    }
+                }
+
+                if (!found) {
+                    System.out.println(input + ": command not found");
+                }
             }
         }
 
