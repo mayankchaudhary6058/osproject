@@ -5,7 +5,7 @@ import java.nio.file.*;
 public class Main {
 
     private static final Set<String> BUILTINS = new HashSet<>(Arrays.asList(
-        "echo", "exit", "type", "pwd", "cd"
+        "echo", "exit", "type", "pwd", "cd", "jobs"
     ));
 
     public static void main(String[] args) throws Exception {
@@ -95,6 +95,8 @@ public class Main {
                         }
                     }
 
+                } else if (cmd.equals("jobs")) {
+                    // No background jobs yet — empty output
                 } else if (cmd.equals("cd")) {
                     String dir = parsed.args.size() > 1 ? parsed.args.get(1) : System.getenv("HOME");
                     if (dir == null) dir = "/";
