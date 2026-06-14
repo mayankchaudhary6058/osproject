@@ -27,18 +27,27 @@ public class Main {
             List<String> tokens = tokenize(line);
             if (tokens.isEmpty()) continue;
 
-            String cmd = tokens.get(0);
-            List<String> argsList = tokens.subList(1, tokens.size());
+            // ✅ REDIRECTION HANDLED FIRST (IMPORTANT FIX)
+            Redirect r = extractRedirect(tokens);
 
+            List<String> cleaned = r.args;
+            String outputFile = r.file;
+
+            String cmd = cleaned.get(0);
+            List<String> argsList = cleaned.subList(1, cleaned.size());
+
+            // EXIT
             if (cmd.equals("exit")) {
                 return;
             }
 
+            // PWD
             if (cmd.equals("pwd")) {
-                System.out.println(currentDir);
+                writeOutput(String.valueOf(currentDir), outputFile);
                 continue;
             }
 
+            // CD
             if (cmd.equals("cd")) {
                 if (argsList.isEmpty()) continue;
 
@@ -63,57 +72,42 @@ public class Main {
                 continue;
             }
 
+            // ECHO (🔥 FIXED REDIRECTION SUPPORT)
             if (cmd.equals("echo")) {
-                System.out.println(String.join(" ", argsList));
+                String out = String.join(" ", argsList);
+                writeOutput(out, outputFile);
                 continue;
             }
 
+            // TYPE
             if (cmd.equals("type")) {
                 if (argsList.isEmpty()) continue;
 
                 String name = argsList.get(0);
 
+                String out;
                 if (Set.of("echo", "exit", "pwd", "type", "cd").contains(name)) {
-                    System.out.println(name + " is a shell builtin");
+                    out = name + " is a shell builtin";
                 } else {
                     String p = findExecutable(name);
-                    if (p != null) {
-                        System.out.println(name + " is " + p);
-                    } else {
-                        System.out.println(name + ": not found");
-                    }
+                    out = (p != null) ? (name + " is " + p) : (name + ": not found");
                 }
+
+                writeOutput(out, outputFile);
                 continue;
             }
 
-            // =========================
-            // EXTERNAL COMMAND + FIXED REDIRECTION
-            // =========================
+            // EXTERNAL COMMAND
+            String exe = findExecutable(cmd);
 
-            String exePath = findExecutable(cmd);
-
-            if (exePath == null) {
+            if (exe == null) {
                 System.out.println(cmd + ": command not found");
                 continue;
             }
 
             List<String> command = new ArrayList<>();
-            command.add(exePath);
-
-            String outputFile = null;
-
-            for (int i = 0; i < argsList.size(); i++) {
-                String a = argsList.get(i);
-
-                if (a.equals(">") || a.equals("1>")) {
-                    if (i + 1 < argsList.size()) {
-                        outputFile = argsList.get(i + 1);
-                    }
-                    break;
-                }
-
-                command.add(a);
-            }
+            command.add(exe);
+            command.addAll(argsList);
 
             try {
                 ProcessBuilder pb = new ProcessBuilder(command);
@@ -121,7 +115,6 @@ public class Main {
 
                 if (outputFile != null) {
                     File f = new File(outputFile);
-
                     if (f.getParentFile() != null) {
                         f.getParentFile().mkdirs();
                     }
@@ -141,9 +134,60 @@ public class Main {
         }
     }
 
-    // =========================
-    // EXECUTABLE SEARCH
-    // =========================
+    // ================= REDIRECTION =================
+    static class Redirect {
+        List<String> args;
+        String file;
+
+        Redirect(List<String> args, String file) {
+            this.args = args;
+            this.file = file;
+        }
+    }
+
+    private static Redirect extractRedirect(List<String> tokens) {
+        List<String> clean = new ArrayList<>();
+        String file = null;
+
+        for (int i = 0; i < tokens.size(); i++) {
+            String t = tokens.get(i);
+
+            if (t.equals(">") || t.equals("1>")) {
+                if (i + 1 < tokens.size()) {
+                    file = tokens.get(i + 1);
+                }
+                break;
+            }
+
+            clean.add(t);
+        }
+
+        return new Redirect(clean, file);
+    }
+
+    // ================= OUTPUT HANDLER =================
+    private static void writeOutput(String out, String file) {
+        if (file == null) {
+            System.out.println(out);
+            return;
+        }
+
+        try {
+            File f = new File(file);
+            if (f.getParentFile() != null) {
+                f.getParentFile().mkdirs();
+            }
+
+            FileWriter fw = new FileWriter(f);
+            fw.write(out);
+            fw.close();
+
+        } catch (Exception e) {
+            System.out.println("Error writing file: " + e.getMessage());
+        }
+    }
+
+    // ================= PATH =================
     private static String findExecutable(String cmd) {
         String path = System.getenv("PATH");
         if (path == null) return null;
@@ -157,9 +201,7 @@ public class Main {
         return null;
     }
 
-    // =========================
-    // TOKENIZER (QUOTES + BACKSLASH)
-    // =========================
+    // ================= TOKENIZER =================
     private static List<String> tokenize(String input) {
         List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
