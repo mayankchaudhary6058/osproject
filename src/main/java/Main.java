@@ -14,32 +14,50 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
+
             System.out.print("$ ");
 
             String input = scanner.nextLine();
 
+            // exit
             if (input.equals("exit") || input.equals("exit 0")) {
                 break;
             }
 
+            // echo
             else if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
             }
 
+            // pwd
             else if (input.equals("pwd")) {
                 System.out.println(currentDirectory);
             }
 
+            // cd
             else if (input.startsWith("cd ")) {
 
                 String dir = input.substring(3).trim();
 
                 Path target;
 
+                // cd ~
+                if (dir.equals("~")) {
+
+                    String home = System.getenv("HOME");
+
+                    if (home == null) {
+                        home = System.getProperty("user.home");
+                    }
+
+                    target = Paths.get(home);
+                }
+
                 // absolute path
-                if (Paths.get(dir).isAbsolute()) {
+                else if (Paths.get(dir).isAbsolute()) {
                     target = Paths.get(dir);
                 }
+
                 // relative path
                 else {
                     target = currentDirectory.resolve(dir);
@@ -47,7 +65,7 @@ public class Main {
 
                 target = target.normalize();
 
-                if (Files.isDirectory(target)) {
+                if (Files.exists(target) && Files.isDirectory(target)) {
                     currentDirectory = target;
                 } else {
                     System.out.println(
@@ -55,6 +73,7 @@ public class Main {
                 }
             }
 
+            // type
             else if (input.startsWith("type ")) {
 
                 String cmd = input.substring(5);
@@ -78,6 +97,7 @@ public class Main {
                 }
             }
 
+            // run external program
             else {
 
                 String[] parts = input.split(" ");
