@@ -8,7 +8,6 @@ public class Main {
         String line;
 
         while (true) {
-            // ✅ Print prompt before every read
             System.out.print("$ ");
             System.out.flush();
 
@@ -32,14 +31,16 @@ public class Main {
                 if (Files.isDirectory(newPath)) {
                     currentDir = newPath;
                 } else {
-                    System.err.println("cd: " + arg + ": No such file or directory");
+                    // ✅ Use stdout, not stderr
+                    System.out.println("cd: " + arg + ": No such file or directory");
                 }
 
             } else if (line.equals("pwd")) {
                 System.out.println(currentDir);
 
             } else if (!line.isEmpty()) {
-                System.err.println(line.split(" ")[0] + ": command not found");
+                // ✅ Use stdout for command not found too
+                System.out.println(line.split(" ")[0] + ": command not found");
             }
         }
     }
