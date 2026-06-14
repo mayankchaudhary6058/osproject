@@ -1,4 +1,4 @@
-import java.io.*;
+import java.io.File;
 import java.nio.file.*;
 import java.util.*;
 
@@ -11,33 +11,39 @@ public class Main {
         while (true) {
             System.out.print("$ ");
 
-            String input = scanner.nextLine().trim();
+            String input = scanner.nextLine();
 
             if (input.equals("exit 0")) {
                 break;
             }
 
+            // echo
             else if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
             }
 
+            // pwd
             else if (input.equals("pwd")) {
                 System.out.println(System.getProperty("user.dir"));
             }
 
+            // cd
             else if (input.startsWith("cd ")) {
                 String dir = input.substring(3);
 
                 Path path = Paths.get(dir);
 
                 if (Files.exists(path) && Files.isDirectory(path)) {
-                    System.setProperty("user.dir",
+                    System.setProperty(
+                            "user.dir",
                             path.toAbsolutePath().normalize().toString());
                 } else {
-                    System.out.println("cd: " + dir + ": No such file or directory");
+                    System.out.println(
+                            "cd: " + dir + ": No such file or directory");
                 }
             }
 
+            // type
             else if (input.startsWith("type ")) {
 
                 String cmd = input.substring(5);
@@ -61,6 +67,7 @@ public class Main {
                 }
             }
 
+            // run external program
             else {
 
                 String[] parts = input.split(" ");
@@ -70,17 +77,15 @@ public class Main {
 
                 if (executable != null) {
 
-                    List<String> cmd = new ArrayList<>();
-                    cmd.add(executable);
+                    ProcessBuilder pb = new ProcessBuilder(parts);
 
-                    for (int i = 1; i < parts.length; i++) {
-                        cmd.add(parts[i]);
-                    }
+                    pb.environment().put(
+                            "PATH",
+                            System.getenv("PATH"));
 
-                    Process process = new ProcessBuilder(cmd)
-                            .inheritIO()
-                            .start();
+                    pb.inheritIO();
 
+                    Process process = pb.start();
                     process.waitFor();
 
                 } else {
