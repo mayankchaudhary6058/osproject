@@ -19,29 +19,47 @@ public class Main {
 
             String input = scanner.nextLine();
 
+            List<String> parts = parseArguments(input);
+
+            if (parts.isEmpty()) {
+                continue;
+            }
+
+            String command = parts.get(0);
+
             // exit
-            if (input.equals("exit") || input.equals("exit 0")) {
+            if (command.equals("exit")) {
                 break;
             }
 
             // echo
-            else if (input.startsWith("echo ")) {
-                System.out.println(input.substring(5));
+            else if (command.equals("echo")) {
+
+                if (parts.size() > 1) {
+                    System.out.println(
+                            String.join(" ", parts.subList(1, parts.size()))
+                    );
+                } else {
+                    System.out.println();
+                }
             }
 
             // pwd
-            else if (input.equals("pwd")) {
+            else if (command.equals("pwd")) {
                 System.out.println(currentDirectory);
             }
 
             // cd
-            else if (input.startsWith("cd ")) {
+            else if (command.equals("cd")) {
 
-                String dir = input.substring(3).trim();
+                if (parts.size() < 2) {
+                    continue;
+                }
+
+                String dir = parts.get(1);
 
                 Path target;
 
-                // cd ~
                 if (dir.equals("~")) {
 
                     String home = System.getenv("HOME");
@@ -53,12 +71,10 @@ public class Main {
                     target = Paths.get(home);
                 }
 
-                // absolute path
                 else if (Paths.get(dir).isAbsolute()) {
                     target = Paths.get(dir);
                 }
 
-                // relative path
                 else {
                     target = currentDirectory.resolve(dir);
                 }
@@ -74,9 +90,13 @@ public class Main {
             }
 
             // type
-            else if (input.startsWith("type ")) {
+            else if (command.equals("type")) {
 
-                String cmd = input.substring(5);
+                if (parts.size() < 2) {
+                    continue;
+                }
+
+                String cmd = parts.get(1);
 
                 if (cmd.equals("echo")
                         || cmd.equals("exit")
@@ -97,11 +117,8 @@ public class Main {
                 }
             }
 
-            // run external program
+            // external programs
             else {
-
-                String[] parts = input.split(" ");
-                String command = parts[0];
 
                 String executable = findExecutable(command);
 
@@ -148,5 +165,40 @@ public class Main {
         }
 
         return null;
+    }
+
+    private static List<String> parseArguments(String input) {
+
+        List<String> args = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+
+        boolean inSingleQuotes = false;
+
+        for (int i = 0; i < input.length(); i++) {
+
+            char c = input.charAt(i);
+
+            if (c == '\'') {
+                inSingleQuotes = !inSingleQuotes;
+                continue;
+            }
+
+            if (Character.isWhitespace(c) && !inSingleQuotes) {
+
+                if (current.length() > 0) {
+                    args.add(current.toString());
+                    current.setLength(0);
+                }
+
+            } else {
+                current.append(c);
+            }
+        }
+
+        if (current.length() > 0) {
+            args.add(current.toString());
+        }
+
+        return args;
     }
 }
