@@ -1,9 +1,3 @@
-import java.io.*;
-import java.util.*;
-
-public class Main {
-    public static void main(String[] args) throws Exception {
-        Scanner scanner = new Scanner(System.in);
 import java.io.File;
 import java.util.Scanner;
 
@@ -13,7 +7,6 @@ public class Main {
 
         while (true) {
             System.out.print("$ ");
-
             String input = scanner.nextLine().trim();
 
             if (input.equals("exit") || input.equals("exit 0")) {
@@ -29,13 +22,25 @@ public class Main {
             }
 
             else if (input.startsWith("cd ")) {
-                String path = input.substring(3);
+                String path = input.substring(3).trim();
 
-                File dir = new File(path);
+                File target;
 
-                if (dir.exists() && dir.isDirectory()) {
-                    System.setProperty("user.dir", dir.getAbsolutePath());
+                if (path.startsWith("/")) {
+                    target = new File(path);
                 } else {
+                    target = new File(System.getProperty("user.dir"), path);
+                }
+
+                try {
+                    target = target.getCanonicalFile();
+
+                    if (target.exists() && target.isDirectory()) {
+                        System.setProperty("user.dir", target.getAbsolutePath());
+                    } else {
+                        System.out.println("cd: " + path + ": No such file or directory");
+                    }
+                } catch (Exception e) {
                     System.out.println("cd: " + path + ": No such file or directory");
                 }
             }
@@ -52,10 +57,10 @@ public class Main {
                     System.out.println(cmd + " is a shell builtin");
                 } else {
                     String pathEnv = System.getenv("PATH");
+                    boolean found = false;
 
                     if (pathEnv != null) {
                         String[] paths = pathEnv.split(":");
-                        boolean found = false;
 
                         for (String path : paths) {
                             File file = new File(path, cmd);
@@ -66,11 +71,9 @@ public class Main {
                                 break;
                             }
                         }
+                    }
 
-                        if (!found) {
-                            System.out.println(cmd + ": not found");
-                        }
-                    } else {
+                    if (!found) {
                         System.out.println(cmd + ": not found");
                     }
                 }
