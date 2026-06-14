@@ -4,12 +4,19 @@ import java.util.*;
 public class Main {
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
+import java.io.File;
+import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Scanner scanner = new Scanner(System.in);
 
         while (true) {
             System.out.print("$ ");
-            String input = scanner.nextLine();
 
-            if (input.equals("exit 0")) {
+            String input = scanner.nextLine().trim();
+
+            if (input.equals("exit") || input.equals("exit 0")) {
                 break;
             }
 
@@ -41,24 +48,29 @@ public class Main {
                         || cmd.equals("type")
                         || cmd.equals("pwd")
                         || cmd.equals("cd")) {
+
                     System.out.println(cmd + " is a shell builtin");
                 } else {
                     String pathEnv = System.getenv("PATH");
-                    String[] paths = pathEnv.split(":");
 
-                    boolean found = false;
+                    if (pathEnv != null) {
+                        String[] paths = pathEnv.split(":");
+                        boolean found = false;
 
-                    for (String path : paths) {
-                        File file = new File(path, cmd);
+                        for (String path : paths) {
+                            File file = new File(path, cmd);
 
-                        if (file.exists() && file.canExecute()) {
-                            System.out.println(cmd + " is " + file.getAbsolutePath());
-                            found = true;
-                            break;
+                            if (file.exists() && file.canExecute()) {
+                                System.out.println(cmd + " is " + file.getAbsolutePath());
+                                found = true;
+                                break;
+                            }
                         }
-                    }
 
-                    if (!found) {
+                        if (!found) {
+                            System.out.println(cmd + ": not found");
+                        }
+                    } else {
                         System.out.println(cmd + ": not found");
                     }
                 }
@@ -69,22 +81,32 @@ public class Main {
                 String command = parts[0];
 
                 String pathEnv = System.getenv("PATH");
-                String[] paths = pathEnv.split(":");
-
                 boolean found = false;
 
-                for (String path : paths) {
-                    File file = new File(path, command);
+                if (pathEnv != null) {
+                    String[] paths = pathEnv.split(":");
 
-                    if (file.exists() && file.canExecute()) {
-                        found = true;
+                    for (String path : paths) {
+                        File executable = new File(path, command);
 
-                        ProcessBuilder pb = new ProcessBuilder(parts);
-                        pb.inheritIO();
-                        Process process = pb.start();
-                        process.waitFor();
+                        if (executable.exists() && executable.canExecute()) {
+                            found = true;
 
-                        break;
+                            String[] cmd = new String[parts.length];
+                            cmd[0] = executable.getAbsolutePath();
+
+                            for (int i = 1; i < parts.length; i++) {
+                                cmd[i] = parts[i];
+                            }
+
+                            ProcessBuilder pb = new ProcessBuilder(cmd);
+                            pb.inheritIO();
+
+                            Process process = pb.start();
+                            process.waitFor();
+
+                            break;
+                        }
                     }
                 }
 
