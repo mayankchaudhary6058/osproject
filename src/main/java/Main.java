@@ -19,22 +19,18 @@ public class Main {
             String input = scanner.nextLine();
 
             List<String> parts = parseArguments(input);
-
             if (parts.isEmpty()) continue;
 
-            // ---------------- REDIRECTION PARSE ----------------
+            // ---------------- REDIRECTION ----------------
             List<String> cmdParts = new ArrayList<>();
             String outputFile = null;
 
             for (int i = 0; i < parts.size(); i++) {
-
                 if ((parts.get(i).equals(">") || parts.get(i).equals("1>"))
                         && i + 1 < parts.size()) {
-
                     outputFile = parts.get(i + 1);
                     break;
                 }
-
                 cmdParts.add(parts.get(i));
             }
 
@@ -89,20 +85,14 @@ public class Main {
                 // ---------------- TYPE ----------------
                 else if (command.equals("type")) {
 
-                    if (cmdParts.size() < 2) continue;
+                    String cmd = cmdParts.size() > 1 ? cmdParts.get(1) : "";
 
-                    String cmd = cmdParts.get(1);
+                    Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd");
 
-                    if (cmd.equals("echo") || cmd.equals("exit")
-                            || cmd.equals("type") || cmd.equals("pwd")
-                            || cmd.equals("cd")) {
-
+                    if (builtins.contains(cmd)) {
                         output = cmd + " is a shell builtin";
-
                     } else {
-
                         String exec = findExecutable(cmd);
-
                         if (exec != null) {
                             output = cmd + " is " + exec;
                         } else {
@@ -130,39 +120,34 @@ public class Main {
 
                     Process process = pb.start();
 
-                    // ---------------- STDOUT ----------------
                     BufferedReader outReader =
-                            new BufferedReader(
-                                    new InputStreamReader(process.getInputStream()));
+                            new BufferedReader(new InputStreamReader(process.getInputStream()));
 
-                    // ---------------- STDERR ----------------
                     BufferedReader errReader =
-                            new BufferedReader(
-                                    new InputStreamReader(process.getErrorStream()));
+                            new BufferedReader(new InputStreamReader(process.getErrorStream()));
 
                     StringBuilder sb = new StringBuilder();
                     String line;
 
-                    // capture stdout
                     while ((line = outReader.readLine()) != null) {
                         sb.append(line).append("\n");
                     }
 
-                    // print stderr immediately (IMPORTANT FIX)
                     while ((line = errReader.readLine()) != null) {
                         System.out.println(line);
                     }
 
                     process.waitFor();
 
-                    output = sb.length() > 0
-                            ? sb.toString().stripTrailing()
-                            : null;
+                    if (sb.length() > 0) {
+                        System.out.print(sb.toString());
+                    }
+
+                    continue;
                 }
 
-                // ---------------- OUTPUT HANDLING ----------------
+                // ---------------- OUTPUT ----------------
                 if (output != null) {
-
                     if (outputFile != null) {
                         Files.writeString(Paths.get(outputFile), output);
                     } else {
@@ -192,7 +177,6 @@ public class Main {
                 return candidate.toString();
             }
         }
-
         return null;
     }
 
@@ -209,12 +193,8 @@ public class Main {
 
             char c = input.charAt(i);
 
-            if (c == '\\') {
-
-                if (inSingle) {
-                    current.append('\\');
-                    continue;
-                }
+            // BACKSLASH OUTSIDE QUOTES
+            if (c == '\\' && !inSingle) {
 
                 if (inDouble) {
                     if (i + 1 < input.length()) {
@@ -233,7 +213,6 @@ public class Main {
                     current.append(input.charAt(i + 1));
                     i++;
                 }
-
                 continue;
             }
 
@@ -248,18 +227,18 @@ public class Main {
             }
 
             if (Character.isWhitespace(c) && !inSingle && !inDouble) {
-
                 if (current.length() > 0) {
                     args.add(current.toString());
                     current.setLength(0);
                 }
-
             } else {
                 current.append(c);
             }
         }
 
-        if (current.length() > 0) args.add(current.toString());
+        if (current.length() > 0) {
+            args.add(current.toString());
+        }
 
         return args;
     }
