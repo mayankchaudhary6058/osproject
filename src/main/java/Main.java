@@ -7,21 +7,17 @@ public class Main {
 
         while (true) {
             System.out.print("$ ");
-            String input = scanner.nextLine().trim();
+            String input = scanner.nextLine();
 
             if (input.equals("exit") || input.equals("exit 0")) {
                 break;
             }
 
-            else if (input.startsWith("echo ")) {
+            if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
-            }
-
-            else if (input.equals("pwd")) {
+            } else if (input.equals("pwd")) {
                 System.out.println(System.getProperty("user.dir"));
-            }
-
-            else if (input.startsWith("cd ")) {
+            } else if (input.startsWith("cd ")) {
                 String path = input.substring(3).trim();
 
                 File target;
@@ -32,20 +28,15 @@ public class Main {
                     target = new File(System.getProperty("user.dir"), path);
                 }
 
-                try {
-                    target = target.getCanonicalFile();
+                target = target.getCanonicalFile();
 
-                    if (target.exists() && target.isDirectory()) {
-                        System.setProperty("user.dir", target.getAbsolutePath());
-                    } else {
-                        System.out.println("cd: " + path + ": No such file or directory");
-                    }
-                } catch (Exception e) {
+                if (target.exists() && target.isDirectory()) {
+                    System.setProperty("user.dir", target.getAbsolutePath());
+                } else {
                     System.out.println("cd: " + path + ": No such file or directory");
                 }
-            }
 
-            else if (input.startsWith("type ")) {
+            } else if (input.startsWith("type ")) {
                 String cmd = input.substring(5);
 
                 if (cmd.equals("echo")
@@ -77,9 +68,7 @@ public class Main {
                         System.out.println(cmd + ": not found");
                     }
                 }
-            }
-
-            else {
+            } else {
                 String[] parts = input.split(" ");
                 String command = parts[0];
 
@@ -95,14 +84,9 @@ public class Main {
                         if (executable.exists() && executable.canExecute()) {
                             found = true;
 
-                            String[] cmd = new String[parts.length];
-                            cmd[0] = executable.getAbsolutePath();
+                            parts[0] = executable.getAbsolutePath();
 
-                            for (int i = 1; i < parts.length; i++) {
-                                cmd[i] = parts[i];
-                            }
-
-                            ProcessBuilder pb = new ProcessBuilder(cmd);
+                            ProcessBuilder pb = new ProcessBuilder(parts);
                             pb.inheritIO();
 
                             Process process = pb.start();
