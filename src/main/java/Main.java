@@ -8,6 +8,10 @@ public class Main {
         "echo", "exit", "type", "pwd", "cd", "jobs"
     ));
 
+    // Background job tracking
+    private static int nextJobNumber = 1;
+    private static final List<long[]> bgJobs = new ArrayList<>(); // [jobNum, pid]
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
@@ -25,7 +29,7 @@ public class Main {
 
             String cmd = parsed.args.get(0);
 
-            // Set up stdout and stderr streams (may be redirected/appended to files)
+            // Set up stdout and stderr streams
             PrintStream outStream = System.out;
             PrintStream errStream = System.err;
             FileOutputStream fosOut = null;
@@ -96,7 +100,8 @@ public class Main {
                     }
 
                 } else if (cmd.equals("jobs")) {
-                    // No background jobs yet — empty output
+                    // Empty for now — background job listing covered in later stages
+
                 } else if (cmd.equals("cd")) {
                     String dir = parsed.args.size() > 1 ? parsed.args.get(1) : System.getenv("HOME");
                     if (dir == null) dir = "/";
@@ -116,7 +121,7 @@ public class Main {
                     }
 
                 } else {
-                    runExternal(parsed.args, outStream, errStream);
+                    runExternal(parsed.args, outStream, errStream, parsed.background);
                 }
             } finally {
                 if (fosOut != null) { outStream.flush(); fosOut.close(); }
@@ -125,7 +130,8 @@ public class Main {
         }
     }
 
-    private static void runExternal(List<String> args, PrintStream outStream, PrintStream errStream)
+    private static void runExternal(List<String> args, PrintStream outStream, PrintStream errStream,
+                                    boolean background)
             throws IOException, InterruptedException {
 
         String cmd = args.get(0);
@@ -142,6 +148,35 @@ public class Main {
 
         Process process = pb.start();
 
+        if (background) {
+            // Get PID via ProcessHandle (Java 9+)
+            long pid = process.pid();
+            int jobNum = nextJobNumber++;
+            System.out.println("[" + jobNum + "] " + pid);
+            System.out.flush();
+
+            // Drain streams in daemon threads so the process isn't blocked
+            Thread t1 = new Thread(() -> {
+                try (InputStream is = process.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    while (is.read(buf) != -1) {}
+                } catch (IOException ignored) {}
+            });
+            Thread t2 = new Thread(() -> {
+                try (InputStream is = process.getErrorStream()) {
+                    byte[] buf = new byte[4096];
+                    while (is.read(buf) != -1) {}
+                } catch (IOException ignored) {}
+            });
+            t1.setDaemon(true);
+            t2.setDaemon(true);
+            t1.start();
+            t2.start();
+            // Do NOT wait — return immediately so the prompt comes back
+            return;
+        }
+
+        // Foreground: forward streams and wait
         Thread stdoutThread = new Thread(() -> {
             try (InputStream is = process.getInputStream()) {
                 byte[] buf = new byte[4096];
@@ -186,19 +221,22 @@ public class Main {
 
     static class ParsedCommand {
         List<String> args;
-        String stdoutFile;    // file for fd1 redirect (> or 1> or >> or 1>>)
-        boolean stdoutAppend; // true if >> / 1>>
-        String stderrFile;    // file for fd2 redirect (2> or 2>>)
-        boolean stderrAppend; // true if 2>>
+        String stdoutFile;
+        boolean stdoutAppend;
+        String stderrFile;
+        boolean stderrAppend;
+        boolean background;   // true when & was the last token
 
         ParsedCommand(List<String> args,
                       String stdoutFile, boolean stdoutAppend,
-                      String stderrFile, boolean stderrAppend) {
-            this.args = args;
+                      String stderrFile, boolean stderrAppend,
+                      boolean background) {
+            this.args         = args;
             this.stdoutFile   = stdoutFile;
             this.stdoutAppend = stdoutAppend;
             this.stderrFile   = stderrFile;
             this.stderrAppend = stderrAppend;
+            this.background   = background;
         }
     }
 
@@ -213,13 +251,12 @@ public class Main {
         int len = line.length();
 
         while (i < len) {
-            // Skip whitespace
             while (i < len && Character.isWhitespace(line.charAt(i))) i++;
             if (i >= len) break;
 
             char c = line.charAt(i);
 
-            // '>>' or '>' with no leading digit — stdout
+            // '>>' or '>'
             if (c == '>') {
                 boolean append = (i + 1 < len && line.charAt(i + 1) == '>');
                 i += append ? 2 : 1;
@@ -231,17 +268,17 @@ public class Main {
                 continue;
             }
 
-            // digit followed by '>>' or '>'
+            // digit + '>>' or digit + '>'
             if (Character.isDigit(c) && i + 1 < len && line.charAt(i + 1) == '>') {
                 int fd = c - '0';
                 boolean append = (i + 2 < len && line.charAt(i + 2) == '>');
-                i += append ? 3 : 2;          // skip  digit + > (+ optional >)
+                i += append ? 3 : 2;
                 while (i < len && Character.isWhitespace(line.charAt(i))) i++;
                 TokenResult tr = parseToken(line, i, len);
                 if (fd == 2) {
                     stderrFile   = tr.token;
                     stderrAppend = append;
-                } else {                       // 1>> / 1> (and any other fd -> stdout)
+                } else {
                     stdoutFile   = tr.token;
                     stdoutAppend = append;
                 }
@@ -249,13 +286,36 @@ public class Main {
                 continue;
             }
 
-            // Normal token
+            // '&' as a standalone token — background operator
+            if (c == '&') {
+                // peek: if next non-ws is end-of-line, this is the background operator
+                int j = i + 1;
+                while (j < len && Character.isWhitespace(line.charAt(j))) j++;
+                if (j >= len) {
+                    i++; // consume &
+                    // signal background via sentinel; handled after loop
+                    args.add("&");
+                    break;
+                }
+                // Otherwise treat & as a literal token character (rare, but safe)
+                args.add("&");
+                i++;
+                continue;
+            }
+
             TokenResult tr = parseToken(line, i, len);
             if (!tr.token.isEmpty()) args.add(tr.token);
             i += tr.advance;
         }
 
-        return new ParsedCommand(args, stdoutFile, stdoutAppend, stderrFile, stderrAppend);
+        // Check if last arg is the background sentinel
+        boolean background = false;
+        if (!args.isEmpty() && args.get(args.size() - 1).equals("&")) {
+            args.remove(args.size() - 1);
+            background = true;
+        }
+
+        return new ParsedCommand(args, stdoutFile, stdoutAppend, stderrFile, stderrAppend, background);
     }
 
     static class TokenResult {
@@ -297,9 +357,11 @@ public class Main {
             } else if (Character.isWhitespace(c)) {
                 break;
             } else if (c == '>') {
-                break; // start of redirection operator
+                break;
+            } else if (c == '&') {
+                break; // & is its own token, stop current token
             } else if (Character.isDigit(c) && i + 1 < len && line.charAt(i + 1) == '>') {
-                break; // start of fd-prefixed redirection operator
+                break;
             } else {
                 sb.append(c); i++;
             }
