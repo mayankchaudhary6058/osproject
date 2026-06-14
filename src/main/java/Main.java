@@ -25,7 +25,7 @@ public class Main {
 
             String cmd = parsed.args.get(0);
 
-            // Set up stdout and stderr streams (may be redirected to files)
+            // Set up stdout and stderr streams (may be redirected/appended to files)
             PrintStream outStream = System.out;
             PrintStream errStream = System.err;
             FileOutputStream fosOut = null;
@@ -33,7 +33,7 @@ public class Main {
 
             if (parsed.stdoutFile != null) {
                 try {
-                    fosOut = new FileOutputStream(parsed.stdoutFile, false);
+                    fosOut = new FileOutputStream(parsed.stdoutFile, parsed.stdoutAppend);
                     outStream = new PrintStream(fosOut);
                 } catch (IOException e) {
                     System.err.println("cannot open file: " + parsed.stdoutFile);
@@ -43,7 +43,7 @@ public class Main {
 
             if (parsed.stderrFile != null) {
                 try {
-                    fosErr = new FileOutputStream(parsed.stderrFile, false);
+                    fosErr = new FileOutputStream(parsed.stderrFile, parsed.stderrAppend);
                     errStream = new PrintStream(fosErr);
                 } catch (IOException e) {
                     System.err.println("cannot open file: " + parsed.stderrFile);
@@ -123,11 +123,6 @@ public class Main {
         }
     }
 
-    /**
-     * Run an external process.
-     * stdout -> outStream (may be a file)
-     * stderr -> errStream (may be a file)
-     */
     private static void runExternal(List<String> args, PrintStream outStream, PrintStream errStream)
             throws IOException, InterruptedException {
 
@@ -145,26 +140,20 @@ public class Main {
 
         Process process = pb.start();
 
-        // Forward process stdout -> outStream
         Thread stdoutThread = new Thread(() -> {
             try (InputStream is = process.getInputStream()) {
                 byte[] buf = new byte[4096];
                 int n;
-                while ((n = is.read(buf)) != -1) {
-                    outStream.write(buf, 0, n);
-                }
+                while ((n = is.read(buf)) != -1) outStream.write(buf, 0, n);
                 outStream.flush();
             } catch (IOException ignored) {}
         });
 
-        // Forward process stderr -> errStream
         Thread stderrThread = new Thread(() -> {
             try (InputStream is = process.getErrorStream()) {
                 byte[] buf = new byte[4096];
                 int n;
-                while ((n = is.read(buf)) != -1) {
-                    errStream.write(buf, 0, n);
-                }
+                while ((n = is.read(buf)) != -1) errStream.write(buf, 0, n);
                 errStream.flush();
             } catch (IOException ignored) {}
         });
@@ -184,9 +173,7 @@ public class Main {
         if (pathEnv == null) return null;
         for (String dir : pathEnv.split(":")) {
             File candidate = new File(dir, cmd);
-            if (candidate.isFile() && candidate.canExecute()) {
-                return candidate.getAbsolutePath();
-            }
+            if (candidate.isFile() && candidate.canExecute()) return candidate.getAbsolutePath();
         }
         return null;
     }
@@ -197,20 +184,28 @@ public class Main {
 
     static class ParsedCommand {
         List<String> args;
-        String stdoutFile; // destination for fd 1  (> or 1>)
-        String stderrFile; // destination for fd 2  (2>)
+        String stdoutFile;    // file for fd1 redirect (> or 1> or >> or 1>>)
+        boolean stdoutAppend; // true if >> / 1>>
+        String stderrFile;    // file for fd2 redirect (2> or 2>>)
+        boolean stderrAppend; // true if 2>>
 
-        ParsedCommand(List<String> args, String stdoutFile, String stderrFile) {
+        ParsedCommand(List<String> args,
+                      String stdoutFile, boolean stdoutAppend,
+                      String stderrFile, boolean stderrAppend) {
             this.args = args;
-            this.stdoutFile = stdoutFile;
-            this.stderrFile = stderrFile;
+            this.stdoutFile   = stdoutFile;
+            this.stdoutAppend = stdoutAppend;
+            this.stderrFile   = stderrFile;
+            this.stderrAppend = stderrAppend;
         }
     }
 
     static ParsedCommand parseCommand(String line) {
         List<String> args = new ArrayList<>();
         String stdoutFile = null;
+        boolean stdoutAppend = false;
         String stderrFile = null;
+        boolean stderrAppend = false;
 
         int i = 0;
         int len = line.length();
@@ -222,26 +217,31 @@ public class Main {
 
             char c = line.charAt(i);
 
-            // Plain '>' — redirect stdout
+            // '>>' or '>' with no leading digit — stdout
             if (c == '>') {
-                i++; // skip >
+                boolean append = (i + 1 < len && line.charAt(i + 1) == '>');
+                i += append ? 2 : 1;
                 while (i < len && Character.isWhitespace(line.charAt(i))) i++;
                 TokenResult tr = parseToken(line, i, len);
-                stdoutFile = tr.token;
+                stdoutFile   = tr.token;
+                stdoutAppend = append;
                 i += tr.advance;
                 continue;
             }
 
-            // digit + '>' — redirect that fd
+            // digit followed by '>>' or '>'
             if (Character.isDigit(c) && i + 1 < len && line.charAt(i + 1) == '>') {
                 int fd = c - '0';
-                i += 2; // skip digit and >
+                boolean append = (i + 2 < len && line.charAt(i + 2) == '>');
+                i += append ? 3 : 2;          // skip  digit + > (+ optional >)
                 while (i < len && Character.isWhitespace(line.charAt(i))) i++;
                 TokenResult tr = parseToken(line, i, len);
                 if (fd == 2) {
-                    stderrFile = tr.token;
-                } else {
-                    stdoutFile = tr.token; // treat 1> (and any other fd) as stdout
+                    stderrFile   = tr.token;
+                    stderrAppend = append;
+                } else {                       // 1>> / 1> (and any other fd -> stdout)
+                    stdoutFile   = tr.token;
+                    stdoutAppend = append;
                 }
                 i += tr.advance;
                 continue;
@@ -253,16 +253,13 @@ public class Main {
             i += tr.advance;
         }
 
-        return new ParsedCommand(args, stdoutFile, stderrFile);
+        return new ParsedCommand(args, stdoutFile, stdoutAppend, stderrFile, stderrAppend);
     }
 
     static class TokenResult {
         String token;
         int advance;
-        TokenResult(String token, int advance) {
-            this.token = token;
-            this.advance = advance;
-        }
+        TokenResult(String token, int advance) { this.token = token; this.advance = advance; }
     }
 
     static TokenResult parseToken(String line, int start, int len) {
@@ -274,10 +271,8 @@ public class Main {
 
             if (c == '\'') {
                 i++;
-                while (i < len && line.charAt(i) != '\'') {
-                    sb.append(line.charAt(i++));
-                }
-                if (i < len) i++; // closing '
+                while (i < len && line.charAt(i) != '\'') sb.append(line.charAt(i++));
+                if (i < len) i++;
             } else if (c == '"') {
                 i++;
                 while (i < len && line.charAt(i) != '"') {
@@ -285,34 +280,26 @@ public class Main {
                     if (dc == '\\' && i + 1 < len) {
                         char next = line.charAt(i + 1);
                         if (next == '"' || next == '\\' || next == '$' || next == '\n') {
-                            sb.append(next);
-                            i += 2;
+                            sb.append(next); i += 2;
                         } else {
-                            sb.append(dc);
-                            i++;
+                            sb.append(dc); i++;
                         }
                     } else {
-                        sb.append(dc);
-                        i++;
+                        sb.append(dc); i++;
                     }
                 }
-                if (i < len) i++; // closing "
+                if (i < len) i++;
             } else if (c == '\\') {
-                if (i + 1 < len) {
-                    sb.append(line.charAt(i + 1));
-                    i += 2;
-                } else {
-                    i++;
-                }
+                if (i + 1 < len) { sb.append(line.charAt(i + 1)); i += 2; }
+                else i++;
             } else if (Character.isWhitespace(c)) {
                 break;
             } else if (c == '>') {
-                break; // redirection operator
+                break; // start of redirection operator
             } else if (Character.isDigit(c) && i + 1 < len && line.charAt(i + 1) == '>') {
-                break; // fd redirection operator
+                break; // start of fd-prefixed redirection operator
             } else {
-                sb.append(c);
-                i++;
+                sb.append(c); i++;
             }
         }
 
