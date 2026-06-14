@@ -4,6 +4,11 @@ import java.util.*;
 
 public class Main {
 
+    private static Path currentDirectory =
+            Paths.get(System.getProperty("user.dir"))
+                    .toAbsolutePath()
+                    .normalize();
+
     public static void main(String[] args) throws Exception {
 
         Scanner scanner = new Scanner(System.in);
@@ -13,38 +18,43 @@ public class Main {
 
             String input = scanner.nextLine();
 
-            // exit
             if (input.equals("exit") || input.equals("exit 0")) {
                 break;
             }
 
-            // echo
             else if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
             }
 
-            // pwd
             else if (input.equals("pwd")) {
-                System.out.println(System.getProperty("user.dir"));
+                System.out.println(currentDirectory);
             }
 
-            // cd
             else if (input.startsWith("cd ")) {
-                String dir = input.substring(3);
 
-                Path path = Paths.get(dir);
+                String dir = input.substring(3).trim();
 
-                if (Files.exists(path) && Files.isDirectory(path)) {
-                    System.setProperty(
-                            "user.dir",
-                            path.toAbsolutePath().normalize().toString());
+                Path target;
+
+                // absolute path
+                if (Paths.get(dir).isAbsolute()) {
+                    target = Paths.get(dir);
+                }
+                // relative path
+                else {
+                    target = currentDirectory.resolve(dir);
+                }
+
+                target = target.normalize();
+
+                if (Files.isDirectory(target)) {
+                    currentDirectory = target;
                 } else {
                     System.out.println(
                             "cd: " + dir + ": No such file or directory");
                 }
             }
 
-            // type
             else if (input.startsWith("type ")) {
 
                 String cmd = input.substring(5);
@@ -68,7 +78,6 @@ public class Main {
                 }
             }
 
-            // run external program
             else {
 
                 String[] parts = input.split(" ");
@@ -79,6 +88,8 @@ public class Main {
                 if (executable != null) {
 
                     ProcessBuilder pb = new ProcessBuilder(parts);
+
+                    pb.directory(currentDirectory.toFile());
 
                     pb.environment().put(
                             "PATH",
