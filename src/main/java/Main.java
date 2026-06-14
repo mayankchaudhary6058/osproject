@@ -1,4 +1,4 @@
-kimport java.io.*;
+import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 
@@ -19,10 +19,9 @@ public class Main {
             String input = scanner.nextLine();
 
             List<String> parts = parseArguments(input);
-
             if (parts.isEmpty()) continue;
 
-            // ---------------- REDIRECTION PARSE ----------------
+            // ---------------- REDIRECTION PARSING ----------------
             List<String> cmdParts = new ArrayList<>();
             String outputFile = null;
 
@@ -43,22 +42,20 @@ public class Main {
 
             try {
 
-                // ---------------- EXIT ----------------
+                // ---------------- BUILTINS ----------------
                 if (command.equals("exit")) {
                     System.exit(0);
                 }
 
-                // ---------------- ECHO ----------------
                 else if (command.equals("echo")) {
-                    output = String.join(" ", cmdParts.subList(1, cmdParts.size()));
+                    output = String.join(" ",
+                            cmdParts.subList(1, cmdParts.size()));
                 }
 
-                // ---------------- PWD ----------------
                 else if (command.equals("pwd")) {
                     output = currentDirectory.toString();
                 }
 
-                // ---------------- CD ----------------
                 else if (command.equals("cd")) {
 
                     String dir = cmdParts.size() > 1 ? cmdParts.get(1) : "";
@@ -82,21 +79,17 @@ public class Main {
                     if (Files.exists(target) && Files.isDirectory(target)) {
                         currentDirectory = target;
                     } else {
-                        output = "cd: " + dir + ": No such file or directory";
+                        System.out.println("cd: " + dir + ": No such file or directory");
+                        output = null;
                     }
                 }
 
-                // ---------------- TYPE ----------------
                 else if (command.equals("type")) {
 
-                    if (cmdParts.size() < 2) continue;
+                    String cmd = cmdParts.size() > 1 ? cmdParts.get(1) : "";
 
-                    String cmd = cmdParts.get(1);
-
-                    if (cmd.equals("echo")
-                            || cmd.equals("exit")
-                            || cmd.equals("type")
-                            || cmd.equals("pwd")
+                    if (cmd.equals("echo") || cmd.equals("exit")
+                            || cmd.equals("type") || cmd.equals("pwd")
                             || cmd.equals("cd")) {
 
                         output = cmd + " is a shell builtin";
@@ -113,48 +106,52 @@ public class Main {
                     }
                 }
 
-                // ---------------- EXTERNAL COMMAND ----------------
+                // ---------------- EXTERNAL COMMANDS ----------------
                 else {
 
                     String exec = findExecutable(command);
 
-                    if (exec != null) {
-
-                        List<String> execCmd = new ArrayList<>();
-                        execCmd.add(exec);
-                        execCmd.addAll(cmdParts.subList(1, cmdParts.size()));
-
-                        ProcessBuilder pb = new ProcessBuilder(execCmd);
-                        pb.directory(currentDirectory.toFile());
-
-                        Process p = pb.start();
-
-                        BufferedReader reader =
-                                new BufferedReader(
-                                        new InputStreamReader(p.getInputStream()));
-
-                        StringBuilder sb = new StringBuilder();
-                        String line;
-
-                        while ((line = reader.readLine()) != null) {
-                            sb.append(line).append("\n");
-                        }
-
-                        p.waitFor();
-
-                        output = sb.toString().stripTrailing();
+                    if (exec == null) {
+                        System.out.println(input + ": command not found");
+                        continue;
                     }
 
-                    else {
-                        output = input + ": command not found";
+                    List<String> execCmd = new ArrayList<>();
+                    execCmd.add(exec);
+                    execCmd.addAll(cmdParts.subList(1, cmdParts.size()));
+
+                    ProcessBuilder pb = new ProcessBuilder(execCmd);
+                    pb.directory(currentDirectory.toFile());
+
+                    Process process = pb.start();
+
+                    // IMPORTANT: stdout only (stderr stays on terminal automatically)
+                    BufferedReader reader =
+                            new BufferedReader(
+                                    new InputStreamReader(process.getInputStream()));
+
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+
+                    while ((line = reader.readLine()) != null) {
+                        sb.append(line).append("\n");
                     }
+
+                    process.waitFor();
+
+                    output = sb.length() > 0
+                            ? sb.toString().stripTrailing()
+                            : null;
                 }
 
                 // ---------------- OUTPUT HANDLING ----------------
                 if (output != null) {
 
                     if (outputFile != null) {
-                        Files.writeString(Paths.get(outputFile), output);
+                        Files.writeString(
+                                Paths.get(outputFile),
+                                output
+                        );
                     } else {
                         System.out.println(output);
                     }
@@ -166,7 +163,7 @@ public class Main {
         }
     }
 
-    // ---------------- EXEC FINDER ----------------
+    // ---------------- PATH FINDER ----------------
     private static String findExecutable(String command) {
 
         String pathEnv = System.getenv("PATH");
@@ -186,7 +183,7 @@ public class Main {
         return null;
     }
 
-    // ---------------- PARSER (QUOTES + BACKSLASH FULL) ----------------
+    // ---------------- ARG PARSER (quotes + backslash) ----------------
     private static List<String> parseArguments(String input) {
 
         List<String> args = new ArrayList<>();
@@ -208,17 +205,14 @@ public class Main {
                 }
 
                 if (inDouble) {
-
                     if (i + 1 < input.length()) {
                         char n = input.charAt(i + 1);
-
                         if (n == '"' || n == '\\' || n == '$' || n == '`' || n == '\n') {
                             current.append(n);
                             i++;
                             continue;
                         }
                     }
-
                     current.append('\\');
                     continue;
                 }
@@ -227,7 +221,6 @@ public class Main {
                     current.append(input.charAt(i + 1));
                     i++;
                 }
-
                 continue;
             }
 
@@ -256,9 +249,7 @@ public class Main {
             }
         }
 
-        if (current.length() > 0) {
-            args.add(current.toString());
-        }
+        if (current.length() > 0) args.add(current.toString());
 
         return args;
     }
