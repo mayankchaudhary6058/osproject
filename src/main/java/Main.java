@@ -109,12 +109,15 @@ public class Main {
                     for (int ji = 0; ji < snapshot.size(); ji++) {
                         Job job = snapshot.get(ji);
                         char marker = (ji == snapshot.size() - 1) ? '+' : (ji == snapshot.size() - 2) ? '-' : ' ';
-                        String status = job.isRunning() ? "Running" : "Done";
-                        // status padded to 24 chars total
+                        boolean running = job.isRunning();
+                        String status = running ? "Running" : "Done";
                         String statusField = String.format("%-24s", status);
-                        out.println("[" + job.jobNum + "]" + marker + " " + statusField + job.command + " &");
+                        // Running jobs show trailing &, Done jobs do not
+                        String suffix = running ? " &" : "";
+                        out.println("[" + job.jobNum + "]" + marker + " " + statusField + job.command + suffix);
                         out.flush();
                     }
+                    // Remove completed jobs AFTER printing them (so Done shows once, then disappears)
                     bgJobs.removeIf(j -> !j.isRunning());
                     if (parsed.stdoutFile != null) out.close();
                     if (parsed.stderrFile != null) err.close();
