@@ -34,6 +34,7 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
+            reapJobs(System.out);
             System.out.print("$ ");
             System.out.flush();
 
@@ -105,20 +106,7 @@ public class Main {
                 } else if (cmd.equals("jobs")) {
                     PrintStream out = resolveOut(parsed.stdoutFile, parsed.stdoutAppend);
                     PrintStream err = resolveErr(parsed.stderrFile, parsed.stderrAppend);
-                    List<Job> snapshot = new ArrayList<>(bgJobs);
-                    for (int ji = 0; ji < snapshot.size(); ji++) {
-                        Job job = snapshot.get(ji);
-                        char marker = (ji == snapshot.size() - 1) ? '+' : (ji == snapshot.size() - 2) ? '-' : ' ';
-                        boolean running = job.isRunning();
-                        String status = running ? "Running" : "Done";
-                        String statusField = String.format("%-24s", status);
-                        // Running jobs show trailing &, Done jobs do not
-                        String suffix = running ? " &" : "";
-                        out.println("[" + job.jobNum + "]" + marker + " " + statusField + job.command + suffix);
-                        out.flush();
-                    }
-                    // Remove completed jobs AFTER printing them (so Done shows once, then disappears)
-                    bgJobs.removeIf(j -> !j.isRunning());
+                    listJobs(out);
                     if (parsed.stdoutFile != null) out.close();
                     if (parsed.stderrFile != null) err.close();
 
@@ -152,6 +140,52 @@ public class Main {
                 System.err.println("Error: " + e.getMessage());
             }
         }
+    }
+
+    /**
+     * Called before each prompt: prints only completed jobs as "Done",
+     * then removes them. Running jobs are NOT printed here.
+     */
+    private static void reapJobs(PrintStream out) {
+        if (bgJobs.isEmpty()) return;
+        // Compute markers over the FULL current list before any removal
+        List<Job> all = new ArrayList<>(bgJobs);
+        int maxJobNum    = all.stream().mapToInt(j -> j.jobNum).max().orElse(-1);
+        int secondMaxNum = all.stream().mapToInt(j -> j.jobNum)
+            .filter(n -> n != maxJobNum).max().orElse(-1);
+        // Only print jobs that have finished
+        for (Job job : all) {
+            if (job.isRunning()) continue;
+            char marker = (job.jobNum == maxJobNum)    ? '+'
+                        : (job.jobNum == secondMaxNum) ? '-' : ' ';
+            String statusField = String.format("%-24s", "Done");
+            out.println("[" + job.jobNum + "]" + marker + " " + statusField + job.command);
+            out.flush();
+        }
+        bgJobs.removeIf(j -> !j.isRunning());
+    }
+
+    /**
+     * Called by the "jobs" builtin: prints ALL jobs (Running and Done),
+     * then removes completed ones.
+     */
+    private static void listJobs(PrintStream out) {
+        if (bgJobs.isEmpty()) return;
+        List<Job> snapshot = new ArrayList<>(bgJobs);
+        int maxJobNum    = snapshot.stream().mapToInt(j -> j.jobNum).max().orElse(-1);
+        int secondMaxNum = snapshot.stream().mapToInt(j -> j.jobNum)
+            .filter(n -> n != maxJobNum).max().orElse(-1);
+        for (Job job : snapshot) {
+            char marker = (job.jobNum == maxJobNum)    ? '+'
+                        : (job.jobNum == secondMaxNum) ? '-' : ' ';
+            boolean running = job.isRunning();
+            String status      = running ? "Running" : "Done";
+            String statusField = String.format("%-24s", status);
+            String suffix      = running ? " &" : "";
+            out.println("[" + job.jobNum + "]" + marker + " " + statusField + job.command + suffix);
+            out.flush();
+        }
+        bgJobs.removeIf(j -> !j.isRunning());
     }
 
     private static void runExternal(List<String> args,
