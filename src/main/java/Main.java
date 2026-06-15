@@ -391,9 +391,9 @@ public class Main {
                     int secondLast = ids.size() >= 2 ? ids.get(ids.size() - 2) : -1;
                     for (int id : ids) {
                         String flag = (id == last) ? "+" : (id == secondLast) ? "-" : " ";
-                        String cmd = jobCmds.get(id);
-                        if (!cmd.endsWith("&")) cmd = cmd + " &";
-                        ps.println("[" + id + "]" + flag + "  Running                 " + cmd);
+                        String jobCmd = jobCmds.get(id);
+                        if (!jobCmd.endsWith("&")) jobCmd = jobCmd + " &";
+                        ps.println("[" + id + "]" + flag + "  Running                 " + jobCmd);
                     }
                 }
                 break;
