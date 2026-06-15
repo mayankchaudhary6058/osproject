@@ -100,6 +100,70 @@ public class Main {
     static void runPipeline(List<List<String>> stages) throws Exception {
         int n = stages.size();
 
+        // Separate builtin and external stages
+        // Strategy: split pipeline at builtin boundaries, run external segments
+        // via OS pipes (ProcessBuilder.startPipeline), handle builtins with threads.
+        //
+        // Simpler approach that works correctly: use OS-level pipes for ALL
+        // external-to-external connections, and only use Java streams when a
+        // builtin is involved.
+
+        // Find if any stage is a builtin
+        boolean anyBuiltin = false;
+        for (List<String> cmd : stages) {
+            if (!cmd.isEmpty() && BUILTINS.contains(cmd.get(0))) {
+                anyBuiltin = true;
+                break;
+            }
+        }
+
+        if (!anyBuiltin) {
+            runPipelineExternal(stages);
+        } else {
+            runPipelineMixed(stages);
+        }
+    }
+
+    // All-external pipeline: use ProcessBuilder.startPipeline for true OS pipes
+    static void runPipelineExternal(List<List<String>> stages) throws Exception {
+        int n = stages.size();
+        List<ProcessBuilder> pbs = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            List<String> cmd = stages.get(i);
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(new File(currentDir));
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+            if (i == 0)     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+            if (i == n - 1) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+            pbs.add(pb);
+        }
+
+        List<Process> processes;
+        try {
+            processes = ProcessBuilder.startPipeline(pbs);
+        } catch (IOException e) {
+            System.out.println(stages.get(0).get(0) + ": command not found");
+            return;
+        }
+
+        // Watch last process; when it exits kill upstream (handles tail -f etc.)
+        Process last = processes.get(processes.size() - 1);
+        List<Process> upstream = processes.subList(0, processes.size() - 1);
+        Thread watcher = new Thread(() -> {
+            try { last.waitFor(); } catch (InterruptedException ignored) {}
+            for (Process p : upstream) p.destroyForcibly();
+        });
+        watcher.setDaemon(true);
+        watcher.start();
+
+        for (Process p : processes) p.waitFor();
+        watcher.join();
+    }
+
+    // Mixed pipeline (some builtins): use Java streams with threads
+    static void runPipelineMixed(List<List<String>> stages) throws Exception {
+        int n = stages.size();
+
         PipedOutputStream[] pipeOut = new PipedOutputStream[n - 1];
         PipedInputStream[]  pipeIn  = new PipedInputStream[n - 1];
         for (int i = 0; i < n - 1; i++) {
@@ -121,11 +185,12 @@ public class Main {
             OutputStream stageOut = isLast  ? System.out : pipeOut[i];
 
             if (BUILTINS.contains(name)) {
-                final InputStream  fin   = stageIn;
-                final OutputStream fout  = stageOut;
-                final boolean      flast = isLast;
-                final List<String> fcmd  = cmd;
+                final InputStream  fin      = stageIn;
+                final OutputStream fout     = stageOut;
+                final boolean      flast    = isLast;
+                final List<String> fcmd     = cmd;
                 final List<Process> allProcs = processes;
+                final PipedOutputStream[] allPipes = pipeOut;
 
                 Thread t = new Thread(() -> {
                     // Drain stdin concurrently so upstream never deadlocks
@@ -141,9 +206,9 @@ public class Main {
                         e.printStackTrace();
                     } finally {
                         if (!flast) closeQuietly(fout);
-                        // If this builtin is last, kill upstream processes so they don't hang
                         if (flast) {
                             for (Process p : allProcs) p.destroyForcibly();
+                            for (PipedOutputStream po : allPipes) closeQuietly(po);
                         }
                         if (drainer != null) {
                             try { drainer.join(2000); } catch (InterruptedException ignored) {}
@@ -201,22 +266,16 @@ public class Main {
                     t.start();
                 }
 
-                // If this is the last process, watch for it to exit and kill upstream
                 if (isLast) {
                     final List<Process> allProcs = new ArrayList<>(processes);
                     final Process lastProc = p;
+                    final PipedOutputStream[] allPipes = pipeOut;
                     Thread watcher = new Thread(() -> {
-                        try {
-                            lastProc.waitFor();
-                        } catch (InterruptedException ignored) {
-                        } finally {
-                            // Kill all upstream processes when the last one exits
-                            for (Process up : allProcs) {
-                                if (up != lastProc) up.destroyForcibly();
-                            }
-                            // Close all remaining pipes so transfer threads unblock
-                            for (PipedOutputStream po : pipeOut) closeQuietly(po);
+                        try { lastProc.waitFor(); } catch (InterruptedException ignored) {}
+                        for (Process up : allProcs) {
+                            if (up != lastProc) up.destroyForcibly();
                         }
+                        for (PipedOutputStream po : allPipes) closeQuietly(po);
                     });
                     watcher.setDaemon(true);
                     watcher.start();
