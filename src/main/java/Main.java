@@ -357,9 +357,9 @@ public class Main {
         boolean inSingle = false, inDouble = false;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
-            if (c == '\'\'' && !inDouble) { inSingle = !inSingle; cur.append(c); }
+            if (c == '\'' && !inDouble) { inSingle = !inSingle; cur.append(c); }
             else if (c == '"' && !inSingle) { inDouble = !inDouble; cur.append(c); }
-            else if (c == '\\' && (inSingle || inDouble)) { cur.append(c); if (i+1 < line.length()) cur.append(line.charAt(++i)); }
+            else if (c == '\\' && !inSingle && i + 1 < line.length()) { cur.append(c); cur.append(line.charAt(++i)); }
             else if (c == '|' && !inSingle && !inDouble) {
                 segments.add(cur.toString().trim());
                 cur.setLength(0);
