@@ -360,12 +360,23 @@ public class Main {
             case "jobs": {
                 if (!jobProcs.isEmpty()) {
                     List<Integer> ids = new ArrayList<>(jobProcs.keySet());
-                    int lastId      = ids.get(ids.size() - 1);
-                    int secondLast  = ids.size() >= 2 ? ids.get(ids.size() - 2) : -1;
+                    int lastId     = ids.get(ids.size() - 1);
+                    int secondLast = ids.size() >= 2 ? ids.get(ids.size() - 2) : -1;
+                    List<Integer> toRemove = new ArrayList<>();
                     for (int id : ids) {
                         String flag   = (id == lastId) ? "+" : (id == secondLast) ? "-" : " ";
-                        String jobCmd = jobCmds.get(id) + " &";
-                        ps.println("[" + id + "]" + flag + "  Running                 " + jobCmd);
+                        String jobCmd = jobCmds.get(id);
+                        Process proc  = jobProcs.get(id);
+                        if (!proc.isAlive()) {
+                            ps.println("[" + id + "]" + flag + "  Done                 " + jobCmd);
+                            toRemove.add(id);
+                        } else {
+                            ps.println("[" + id + "]" + flag + "  Running                 " + jobCmd + " &");
+                        }
+                    }
+                    for (int id : toRemove) {
+                        jobProcs.remove(id);
+                        jobCmds.remove(id);
                     }
                 }
                 break;
