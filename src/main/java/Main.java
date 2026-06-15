@@ -1,13 +1,12 @@
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.atomic.*;
 
 public class Main {
     static final Set<String> BUILTINS = new HashSet<>(Arrays.asList("echo", "exit", "type", "pwd", "cd", "jobs"));
     static String currentDir = System.getProperty("user.dir");
 
-    static final Map<Integer, Process> jobProcs   = new LinkedHashMap<>();
-    static final Map<Integer, String>  jobCmds    = new LinkedHashMap<>();
+    static final Map<Integer, Process> jobProcs = new LinkedHashMap<>();
+    static final Map<Integer, String>  jobCmds  = new LinkedHashMap<>();
 
     public static void main(String[] args) throws Exception {
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
@@ -26,7 +25,7 @@ public class Main {
                 line = line.substring(0, line.length() - 1).trim();
             }
 
-            String rawCmd = background ? line + " &" : line; // save for job label
+            String rawCmd = line; // stored without & (Done msg has no &, jobs listing adds it)
             List<String> tokens = tokenize(line);
             List<List<String>> stages = splitIntoStages(tokens);
 
@@ -47,8 +46,8 @@ public class Main {
         }
         for (int id : done) {
             jobProcs.remove(id);
-            String cmd = jobCmds.remove(id);
-            System.out.println("[" + id + "]+  Done                 " + cmd);
+            String c = jobCmds.remove(id);
+            System.out.println("[" + id + "]+  Done                 " + c);
             System.out.flush();
         }
     }
@@ -66,8 +65,7 @@ public class Main {
             String name = cmd.get(0);
             if (BUILTINS.contains(name)) {
                 Thread t = new Thread(() -> {
-                    try { runBuiltin(cmd, System.in, System.out); }
-                    catch (Exception ignored) {}
+                    try { runBuiltin(cmd, System.in, System.out); } catch (Exception ignored) {}
                 });
                 t.setDaemon(true);
                 t.start();
@@ -91,8 +89,7 @@ public class Main {
                 System.out.println(name + ": command not found");
             }
         } else {
-            boolean anyBuiltin = stages.stream()
-                .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
+            boolean anyBuiltin = stages.stream().anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
             if (!anyBuiltin) {
                 int n = stages.size();
                 List<ProcessBuilder> pbs = new ArrayList<>();
@@ -123,7 +120,6 @@ public class Main {
         List<String> tokens = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean inSingle = false, inDouble = false, hasToken = false;
-
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
             if (inSingle) {
@@ -131,25 +127,19 @@ public class Main {
                 else cur.append(c);
             } else if (inDouble) {
                 if (c == '"') inDouble = false;
-                else if (c == '\\' && i + 1 < input.length() &&
-                        "\\$\"`\n".indexOf(input.charAt(i + 1)) != -1) {
+                else if (c == '\\' && i + 1 < input.length() && "\\$\"`\n".indexOf(input.charAt(i + 1)) != -1) {
                     cur.append(input.charAt(++i));
                 } else cur.append(c);
             } else {
                 if (c == '\'') { inSingle = true; hasToken = true; }
                 else if (c == '"') { inDouble = true; hasToken = true; }
-                else if (c == '\\' && i + 1 < input.length()) {
-                    cur.append(input.charAt(++i));
-                    hasToken = true;
-                } else if (Character.isWhitespace(c)) {
+                else if (c == '\\' && i + 1 < input.length()) { cur.append(input.charAt(++i)); hasToken = true; }
+                else if (Character.isWhitespace(c)) {
                     if (hasToken) { tokens.add(cur.toString()); cur.setLength(0); hasToken = false; }
                 } else if (c == '|') {
                     if (hasToken) { tokens.add(cur.toString()); cur.setLength(0); hasToken = false; }
                     tokens.add("|");
-                } else {
-                    cur.append(c);
-                    hasToken = true;
-                }
+                } else { cur.append(c); hasToken = true; }
             }
         }
         if (hasToken) tokens.add(cur.toString());
@@ -160,12 +150,8 @@ public class Main {
         List<List<String>> stages = new ArrayList<>();
         List<String> cur = new ArrayList<>();
         for (String t : tokens) {
-            if (t.equals("|")) {
-                stages.add(cur);
-                cur = new ArrayList<>();
-            } else {
-                cur.add(t);
-            }
+            if (t.equals("|")) { stages.add(cur); cur = new ArrayList<>(); }
+            else cur.add(t);
         }
         stages.add(cur);
         return stages;
@@ -183,8 +169,7 @@ public class Main {
                 pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                 pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                 pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                Process p = pb.start();
-                p.waitFor();
+                pb.start().waitFor();
             } catch (IOException e) {
                 System.out.println(name + ": command not found");
             }
@@ -192,13 +177,9 @@ public class Main {
     }
 
     static void runPipeline(List<List<String>> stages) throws Exception {
-        boolean anyBuiltin = stages.stream()
-            .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
-        if (!anyBuiltin) {
-            runPipelineExternal(stages);
-        } else {
-            runPipelineMixed(stages);
-        }
+        boolean anyBuiltin = stages.stream().anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
+        if (!anyBuiltin) runPipelineExternal(stages);
+        else             runPipelineMixed(stages);
     }
 
     static void runPipelineExternal(List<List<String>> stages) throws Exception {
@@ -239,7 +220,6 @@ public class Main {
             pipeOut[i] = new PipedOutputStream();
             pipeIn[i]  = new PipedInputStream(pipeOut[i], 65536);
         }
-
         List<Thread>  threads   = new ArrayList<>();
         List<Process> processes = new ArrayList<>();
 
@@ -253,13 +233,12 @@ public class Main {
             OutputStream stageOut = isLast  ? System.out : pipeOut[i];
 
             if (BUILTINS.contains(name)) {
-                final InputStream  fin      = stageIn;
-                final OutputStream fout     = stageOut;
-                final boolean      flast    = isLast;
-                final List<String> fcmd     = cmd;
-                final List<Process> allProcs = processes;
+                final InputStream        fin      = stageIn;
+                final OutputStream       fout     = stageOut;
+                final boolean            flast    = isLast;
+                final List<String>       fcmd     = cmd;
+                final List<Process>      allProcs = processes;
                 final PipedOutputStream[] allPipes = pipeOut;
-
                 Thread t = new Thread(() -> {
                     Thread drainer = null;
                     if (fin != System.in) {
@@ -284,14 +263,12 @@ public class Main {
                 });
                 threads.add(t);
                 t.start();
-
             } else {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.directory(new File(currentDir));
                 pb.redirectInput(isFirst ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.PIPE);
                 pb.redirectOutput(isLast  ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.PIPE);
                 pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-
                 Process p;
                 try {
                     p = pb.start();
@@ -302,13 +279,11 @@ public class Main {
                     continue;
                 }
                 processes.add(p);
-
                 if (!isFirst) {
                     final InputStream src = stageIn;
                     Thread t = new Thread(() -> {
                         try (OutputStream dest = p.getOutputStream()) { src.transferTo(dest); }
-                        catch (IOException ignored) {}
-                        finally { closeQuietly(src); }
+                        catch (IOException ignored) {} finally { closeQuietly(src); }
                     });
                     threads.add(t); t.start();
                 }
@@ -316,14 +291,13 @@ public class Main {
                     final OutputStream dest = stageOut;
                     Thread t = new Thread(() -> {
                         try (InputStream src = p.getInputStream()) { src.transferTo(dest); }
-                        catch (IOException ignored) {}
-                        finally { closeQuietly(dest); }
+                        catch (IOException ignored) {} finally { closeQuietly(dest); }
                     });
                     threads.add(t); t.start();
                 }
                 if (isLast) {
-                    final List<Process> allProcs = new ArrayList<>(processes);
-                    final Process lastProc = p;
+                    final List<Process>      allProcs  = new ArrayList<>(processes);
+                    final Process            lastProc  = p;
                     final PipedOutputStream[] allPipes = pipeOut;
                     Thread watcher = new Thread(() -> {
                         try { lastProc.waitFor(); } catch (InterruptedException ignored) {}
@@ -336,7 +310,6 @@ public class Main {
                 }
             }
         }
-
         for (Process p : processes) p.waitFor();
         for (Thread  t : threads)   t.join();
     }
@@ -387,12 +360,11 @@ public class Main {
             case "jobs": {
                 if (!jobProcs.isEmpty()) {
                     List<Integer> ids = new ArrayList<>(jobProcs.keySet());
-                    int last = ids.get(ids.size() - 1);
-                    int secondLast = ids.size() >= 2 ? ids.get(ids.size() - 2) : -1;
+                    int lastId      = ids.get(ids.size() - 1);
+                    int secondLast  = ids.size() >= 2 ? ids.get(ids.size() - 2) : -1;
                     for (int id : ids) {
-                        String flag = (id == last) ? "+" : (id == secondLast) ? "-" : " ";
-                        String jobCmd = jobCmds.get(id);
-                        if (!jobCmd.endsWith("&")) jobCmd = jobCmd + " &";
+                        String flag   = (id == lastId) ? "+" : (id == secondLast) ? "-" : " ";
+                        String jobCmd = jobCmds.get(id) + " &";
                         ps.println("[" + id + "]" + flag + "  Running                 " + jobCmd);
                     }
                 }
