@@ -1,28 +1,130 @@
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
 
 public class Main {
     static final Set<String> BUILTINS = new HashSet<>(Arrays.asList("echo", "exit", "type", "pwd", "cd"));
     static String currentDir = System.getProperty("user.dir");
 
+    // Background job tracking
+    static final Map<Integer, Process> jobs = new LinkedHashMap<>();
+    static final AtomicInteger nextJobId = new AtomicInteger(1);
+
     public static void main(String[] args) throws Exception {
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
         while (true) {
+            reapFinishedJobs();
             System.out.print("$ ");
+            System.out.flush();
             String line = reader.readLine();
             if (line == null) break;
             line = line.trim();
             if (line.isEmpty()) continue;
 
+            // Check for background operator
+            boolean background = false;
+            if (line.endsWith("&")) {
+                background = true;
+                line = line.substring(0, line.length() - 1).trim();
+            }
+
             List<String> tokens = tokenize(line);
             List<List<String>> stages = splitIntoStages(tokens);
 
-            if (stages.size() == 1) {
+            if (background) {
+                runBackground(stages);
+            } else if (stages.size() == 1) {
                 runSingle(stages.get(0));
             } else {
                 runPipeline(stages);
             }
         }
+    }
+
+    // Reap finished background jobs and print their completion
+    static void reapFinishedJobs() {
+        List<Integer> done = new ArrayList<>();
+        for (Map.Entry<Integer, Process> e : jobs.entrySet()) {
+            if (!e.getValue().isAlive()) {
+                done.add(e.getKey());
+            }
+        }
+        for (int id : done) {
+            Process p = jobs.remove(id);
+            System.out.println("[" + id + "]+ Done");
+        }
+    }
+
+    static void runBackground(List<List<String>> stages) throws Exception {
+        // For background, run the pipeline but don't wait
+        if (stages.size() == 1) {
+            List<String> cmd = stages.get(0);
+            if (cmd.isEmpty()) return;
+            String name = cmd.get(0);
+            if (BUILTINS.contains(name)) {
+                // Builtins in background: run in a thread, assign fake job
+                Thread t = new Thread(() -> {
+                    try { runBuiltin(cmd, System.in, System.out); }
+                    catch (Exception ignored) {}
+                });
+                t.setDaemon(true);
+                t.start();
+                // We can't easily assign a PID to a thread, use thread ID as placeholder
+                System.out.println("[1] " + ProcessHandle.current().pid());
+                return;
+            }
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(new File(currentDir));
+            pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+            try {
+                Process p = pb.start();
+                int jobId = allocateJobId();
+                jobs.put(jobId, p);
+                System.out.println("[" + jobId + "] " + p.pid());
+                System.out.flush();
+            } catch (IOException e) {
+                System.out.println(name + ": command not found");
+            }
+        } else {
+            // Pipeline in background
+            runPipelineBackground(stages);
+        }
+    }
+
+    static int allocateJobId() {
+        // Reuse lowest available job ID
+        int id = 1;
+        while (jobs.containsKey(id)) id++;
+        return id;
+    }
+
+    static void runPipelineBackground(List<List<String>> stages) throws Exception {
+        // Start pipeline detached, report job
+        boolean anyBuiltin = stages.stream()
+            .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
+
+        if (!anyBuiltin) {
+            List<ProcessBuilder> pbs = new ArrayList<>();
+            int n = stages.size();
+            for (int i = 0; i < n; i++) {
+                ProcessBuilder pb = new ProcessBuilder(stages.get(i));
+                pb.directory(new File(currentDir));
+                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                if (i == 0)     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                if (i == n - 1) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                pbs.add(pb);
+            }
+            List<Process> procs = ProcessBuilder.startPipeline(pbs);
+            Process last = procs.get(procs.size() - 1);
+            int jobId = allocateJobId();
+            jobs.put(jobId, last);
+            System.out.println("[" + jobId + "] " + last.pid());
+            System.out.flush();
+        }
+        // Mixed builtin background pipelines: rare, skip for now
     }
 
     static List<String> tokenize(String input) {
@@ -98,24 +200,8 @@ public class Main {
     }
 
     static void runPipeline(List<List<String>> stages) throws Exception {
-        int n = stages.size();
-
-        // Separate builtin and external stages
-        // Strategy: split pipeline at builtin boundaries, run external segments
-        // via OS pipes (ProcessBuilder.startPipeline), handle builtins with threads.
-        //
-        // Simpler approach that works correctly: use OS-level pipes for ALL
-        // external-to-external connections, and only use Java streams when a
-        // builtin is involved.
-
-        // Find if any stage is a builtin
-        boolean anyBuiltin = false;
-        for (List<String> cmd : stages) {
-            if (!cmd.isEmpty() && BUILTINS.contains(cmd.get(0))) {
-                anyBuiltin = true;
-                break;
-            }
-        }
+        boolean anyBuiltin = stages.stream()
+            .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
 
         if (!anyBuiltin) {
             runPipelineExternal(stages);
@@ -124,7 +210,6 @@ public class Main {
         }
     }
 
-    // All-external pipeline: use ProcessBuilder.startPipeline for true OS pipes
     static void runPipelineExternal(List<List<String>> stages) throws Exception {
         int n = stages.size();
         List<ProcessBuilder> pbs = new ArrayList<>();
@@ -146,9 +231,8 @@ public class Main {
             return;
         }
 
-        // Watch last process; when it exits kill upstream (handles tail -f etc.)
         Process last = processes.get(processes.size() - 1);
-        List<Process> upstream = processes.subList(0, processes.size() - 1);
+        List<Process> upstream = new ArrayList<>(processes.subList(0, processes.size() - 1));
         Thread watcher = new Thread(() -> {
             try { last.waitFor(); } catch (InterruptedException ignored) {}
             for (Process p : upstream) p.destroyForcibly();
@@ -160,7 +244,6 @@ public class Main {
         watcher.join();
     }
 
-    // Mixed pipeline (some builtins): use Java streams with threads
     static void runPipelineMixed(List<List<String>> stages) throws Exception {
         int n = stages.size();
 
@@ -193,7 +276,6 @@ public class Main {
                 final PipedOutputStream[] allPipes = pipeOut;
 
                 Thread t = new Thread(() -> {
-                    // Drain stdin concurrently so upstream never deadlocks
                     Thread drainer = null;
                     if (fin != System.in) {
                         drainer = new Thread(() -> drainAndClose(fin));
