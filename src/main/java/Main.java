@@ -8,8 +8,6 @@ public class Main {
         "echo", "exit", "type", "pwd", "cd", "jobs"
     ));
 
-    private static int nextJobNumber = 1;
-
     static class Job {
         int jobNum;
         long pid;
@@ -42,6 +40,13 @@ public class Main {
 
             String line = scanner.nextLine().trim();
             if (line.isEmpty()) continue;
+
+            // Check for pipeline first
+            List<String> pipeSegments = splitOnPipe(line);
+            if (pipeSegments.size() > 1) {
+                try { runPipeline(pipeSegments); } catch (Exception e) { System.err.println("pipeline error: " + e.getMessage()); }
+                continue;
+            }
 
             ParsedCommand parsed = parseCommand(line);
             if (parsed == null || parsed.args.isEmpty()) continue;
@@ -197,6 +202,44 @@ public class Main {
         return n;
     }
 
+    /**
+     * Execute a pipeline of two or more external commands,
+     * connecting stdout of each to stdin of the next.
+     */
+    private static void runPipeline(List<String> segments) throws IOException, InterruptedException {
+        List<ProcessBuilder> builders = new ArrayList<>();
+        for (String seg : segments) {
+            ParsedCommand pc = parseCommand(seg.trim());
+            if (pc == null || pc.args.isEmpty()) continue;
+            String fullPath = findInPath(pc.args.get(0));
+            if (fullPath == null) {
+                System.err.println(pc.args.get(0) + ": command not found");
+                return;
+            }
+            ProcessBuilder pb = new ProcessBuilder(pc.args);
+            pb.directory(new File(System.getProperty("user.dir")));
+            // Handle any per-segment redirections
+            if (pc.stdoutFile != null) {
+                File f = new File(pc.stdoutFile);
+                pb.redirectOutput(pc.stdoutAppend ? ProcessBuilder.Redirect.appendTo(f) : ProcessBuilder.Redirect.to(f));
+            }
+            if (pc.stderrFile != null) {
+                File f = new File(pc.stderrFile);
+                pb.redirectError(pc.stderrAppend ? ProcessBuilder.Redirect.appendTo(f) : ProcessBuilder.Redirect.to(f));
+            } else {
+                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+            }
+            builders.add(pb);
+        }
+        if (builders.isEmpty()) return;
+
+        // Java 9+ startPipeline handles pipe fd wiring automatically
+        List<Process> processes = ProcessBuilder.startPipeline(builders);
+
+        // Wait for all processes to finish
+        for (Process p : processes) p.waitFor();
+    }
+
     private static void runExternal(List<String> args,
                                     String stdoutFile, boolean stdoutAppend,
                                     String stderrFile, boolean stderrAppend,
@@ -302,6 +345,30 @@ public class Main {
             this.background   = background;
             this.originalLine = originalLine;
         }
+    }
+
+    /**
+     * Split a raw line on unquoted '|' characters.
+     * Returns a list of raw segment strings (one per command in the pipeline).
+     */
+    static List<String> splitOnPipe(String line) {
+        List<String> segments = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inSingle = false, inDouble = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '\'\'' && !inDouble) { inSingle = !inSingle; cur.append(c); }
+            else if (c == '"' && !inSingle) { inDouble = !inDouble; cur.append(c); }
+            else if (c == '\\' && (inSingle || inDouble)) { cur.append(c); if (i+1 < line.length()) cur.append(line.charAt(++i)); }
+            else if (c == '|' && !inSingle && !inDouble) {
+                segments.add(cur.toString().trim());
+                cur.setLength(0);
+            } else {
+                cur.append(c);
+            }
+        }
+        segments.add(cur.toString().trim());
+        return segments;
     }
 
     static ParsedCommand parseCommand(String line) {
