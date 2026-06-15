@@ -125,8 +125,10 @@ public class Main {
                 final OutputStream fout  = stageOut;
                 final boolean      flast = isLast;
                 final List<String> fcmd  = cmd;
+                final List<Process> allProcs = processes;
 
                 Thread t = new Thread(() -> {
+                    // Drain stdin concurrently so upstream never deadlocks
                     Thread drainer = null;
                     if (fin != System.in) {
                         drainer = new Thread(() -> drainAndClose(fin));
@@ -139,6 +141,10 @@ public class Main {
                         e.printStackTrace();
                     } finally {
                         if (!flast) closeQuietly(fout);
+                        // If this builtin is last, kill upstream processes so they don't hang
+                        if (flast) {
+                            for (Process p : allProcs) p.destroyForcibly();
+                        }
                         if (drainer != null) {
                             try { drainer.join(2000); } catch (InterruptedException ignored) {}
                         }
@@ -193,6 +199,28 @@ public class Main {
                     });
                     threads.add(t);
                     t.start();
+                }
+
+                // If this is the last process, watch for it to exit and kill upstream
+                if (isLast) {
+                    final List<Process> allProcs = new ArrayList<>(processes);
+                    final Process lastProc = p;
+                    Thread watcher = new Thread(() -> {
+                        try {
+                            lastProc.waitFor();
+                        } catch (InterruptedException ignored) {
+                        } finally {
+                            // Kill all upstream processes when the last one exits
+                            for (Process up : allProcs) {
+                                if (up != lastProc) up.destroyForcibly();
+                            }
+                            // Close all remaining pipes so transfer threads unblock
+                            for (PipedOutputStream po : pipeOut) closeQuietly(po);
+                        }
+                    });
+                    watcher.setDaemon(true);
+                    watcher.start();
+                    threads.add(watcher);
                 }
             }
         }
