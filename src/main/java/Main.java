@@ -188,6 +188,15 @@ public class Main {
         bgJobs.removeIf(j -> !j.isRunning());
     }
 
+    /** Returns the smallest positive integer not already in use as a job number. */
+    private static int nextAvailableJobNum() {
+        Set<Integer> used = new HashSet<>();
+        for (Job j : bgJobs) used.add(j.jobNum);
+        int n = 1;
+        while (used.contains(n)) n++;
+        return n;
+    }
+
     private static void runExternal(List<String> args,
                                     String stdoutFile, boolean stdoutAppend,
                                     String stderrFile, boolean stderrAppend,
@@ -231,7 +240,7 @@ public class Main {
 
         if (background) {
             long pid = process.pid();
-            int jobNum = nextJobNumber++;
+            int jobNum = nextAvailableJobNum();
             String cmdStr = String.join(" ", args);
             bgJobs.add(new Job(jobNum, pid, cmdStr, process));
             System.out.println("[" + jobNum + "] " + pid);
