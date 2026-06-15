@@ -1,4 +1,4 @@
-import java.io.*;
+kimport java.io.*;
 import java.util.*;
 
 public class Main {
@@ -26,8 +26,6 @@ public class Main {
     }
 
     // ---------------- Tokenizer ----------------
-    // Handles single quotes, double quotes (with backslash escapes for \, $, ", `, newline),
-    // backslash escapes outside quotes, and treats unquoted '|' as a separate token.
     static List<String> tokenize(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
@@ -105,48 +103,62 @@ public class Main {
     static void runPipeline(List<List<String>> stages) throws Exception {
         int n = stages.size();
 
-        // One pipe between each pair of adjacent stages
         PipedOutputStream[] pipeOut = new PipedOutputStream[n - 1];
-        PipedInputStream[] pipeIn = new PipedInputStream[n - 1];
+        PipedInputStream[]  pipeIn  = new PipedInputStream[n - 1];
         for (int i = 0; i < n - 1; i++) {
             pipeOut[i] = new PipedOutputStream();
-            pipeIn[i] = new PipedInputStream(pipeOut[i], 8192);
+            pipeIn[i]  = new PipedInputStream(pipeOut[i], 65536);
         }
 
-        List<Thread> threads = new ArrayList<>();
+        List<Thread>  threads   = new ArrayList<>();
         List<Process> processes = new ArrayList<>();
 
         for (int i = 0; i < n; i++) {
             List<String> cmd = stages.get(i);
             if (cmd.isEmpty()) continue;
-            String name = cmd.get(0);
+            String  name    = cmd.get(0);
             boolean isFirst = (i == 0);
-            boolean isLast = (i == n - 1);
+            boolean isLast  = (i == n - 1);
 
-            InputStream in = isFirst ? System.in : pipeIn[i - 1];
-            OutputStream out = isLast ? System.out : pipeOut[i];
+            InputStream  stageIn  = isFirst ? System.in  : pipeIn[i - 1];
+            OutputStream stageOut = isLast  ? System.out : pipeOut[i];
 
             if (BUILTINS.contains(name)) {
-                final InputStream fin = in;
-                final OutputStream fout = out;
-                final boolean flast = isLast;
+                final InputStream  fin   = stageIn;
+                final OutputStream fout  = stageOut;
+                final boolean      flast = isLast;
+                final List<String> fcmd  = cmd;
+
                 Thread t = new Thread(() -> {
+                    // Drain stdin concurrently so upstream stage never deadlocks
+                    // waiting for a reader that won't come (e.g. `type` ignores stdin)
+                    Thread drainer = null;
+                    if (fin != System.in) {
+                        drainer = new Thread(() -> drainAndClose(fin));
+                        drainer.setDaemon(true);
+                        drainer.start();
+                    }
                     try {
-                        runBuiltin(cmd, fin, fout);
+                        runBuiltin(fcmd, fin, fout);
                     } catch (Exception e) {
                         e.printStackTrace();
                     } finally {
                         if (!flast) closeQuietly(fout);
-                        if (fin != System.in) drainAndClose(fin);
+                        if (drainer != null) {
+                            try { drainer.join(2000); } catch (InterruptedException ignored) {}
+                        }
                     }
                 });
                 threads.add(t);
                 t.start();
+
             } else {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.directory(new File(currentDir));
-                pb.redirectInput(isFirst ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.PIPE);
-                pb.redirectOutput(isLast ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.PIPE);
+                pb.redirectInput(isFirst ? ProcessBuilder.Redirect.INHERIT
+                                         : ProcessBuilder.Redirect.PIPE);
+                pb.redirectOutput(isLast ? ProcessBuilder.Redirect.INHERIT
+                                         : ProcessBuilder.Redirect.PIPE);
                 pb.redirectError(ProcessBuilder.Redirect.INHERIT);
 
                 Process p;
@@ -154,33 +166,36 @@ public class Main {
                     p = pb.start();
                 } catch (IOException e) {
                     System.out.println(name + ": command not found");
-                    if (!isFirst) drainAndClose(in);
-                    if (!isLast) closeQuietly(out);
+                    if (!isFirst) drainAndClose(stageIn);
+                    if (!isLast)  closeQuietly(stageOut);
                     continue;
                 }
                 processes.add(p);
 
+                // Feed process stdin from the upstream pipe
                 if (!isFirst) {
-                    final InputStream fin = in;
+                    final InputStream src = stageIn;
                     Thread t = new Thread(() -> {
-                        try (OutputStream pOut = p.getOutputStream()) {
-                            fin.transferTo(pOut);
+                        try (OutputStream dest = p.getOutputStream()) {
+                            src.transferTo(dest);
                         } catch (IOException ignored) {
                         } finally {
-                            closeQuietly(fin);
+                            closeQuietly(src);
                         }
                     });
                     threads.add(t);
                     t.start();
                 }
+
+                // Forward process stdout into the downstream pipe
                 if (!isLast) {
-                    final OutputStream fout = out;
+                    final OutputStream dest = stageOut;
                     Thread t = new Thread(() -> {
-                        try (InputStream pIn = p.getInputStream()) {
-                            pIn.transferTo(fout);
+                        try (InputStream src = p.getInputStream()) {
+                            src.transferTo(dest);
                         } catch (IOException ignored) {
                         } finally {
-                            closeQuietly(fout);
+                            closeQuietly(dest);
                         }
                     });
                     threads.add(t);
@@ -190,7 +205,7 @@ public class Main {
         }
 
         for (Process p : processes) p.waitFor();
-        for (Thread t : threads) t.join();
+        for (Thread  t : threads)   t.join();
     }
 
     static void drainAndClose(InputStream in) {
@@ -203,8 +218,6 @@ public class Main {
     }
 
     // ---------------- Builtins ----------------
-    // Writes go through `out`, so when a builtin runs as part of a pipeline,
-    // its output correctly lands in the next stage's input (or the terminal if last).
     static void runBuiltin(List<String> cmd, InputStream in, OutputStream out) throws IOException {
         PrintStream ps = new PrintStream(out, true);
         String name = cmd.get(0);
