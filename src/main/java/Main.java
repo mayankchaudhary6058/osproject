@@ -3,7 +3,7 @@ import java.util.*;
 import java.util.concurrent.atomic.*;
 
 public class Main {
-    static final Set<String> BUILTINS = new HashSet<>(Arrays.asList("echo", "exit", "type", "pwd", "cd"));
+    static final Set<String> BUILTINS = new HashSet<>(Arrays.asList("echo", "exit", "type", "pwd", "cd", "jobs"));
     static String currentDir = System.getProperty("user.dir");
 
     static final Map<Integer, Process> jobProcs   = new LinkedHashMap<>();
@@ -381,6 +381,16 @@ public class Main {
                     String path = findInPath(arg);
                     if (path != null) ps.println(arg + " is " + path);
                     else ps.println(arg + ": not found");
+                }
+                break;
+            }
+            case "jobs": {
+                if (jobProcs.isEmpty()) {
+                    // print nothing
+                } else {
+                    for (Map.Entry<Integer, Process> e : jobProcs.entrySet()) {
+                        ps.println("[" + e.getKey() + "]+ Running                 " + jobCmds.get(e.getKey()));
+                    }
                 }
                 break;
             }
