@@ -105,14 +105,17 @@ public class Main {
                 } else if (cmd.equals("jobs")) {
                     PrintStream out = resolveOut(parsed.stdoutFile, parsed.stdoutAppend);
                     PrintStream err = resolveErr(parsed.stderrFile, parsed.stderrAppend);
-                    Iterator<Job> it = bgJobs.iterator();
-                    while (it.hasNext()) {
-                        Job job = it.next();
+                    List<Job> snapshot = new ArrayList<>(bgJobs);
+                    for (int ji = 0; ji < snapshot.size(); ji++) {
+                        Job job = snapshot.get(ji);
+                        char marker = (ji == snapshot.size() - 1) ? '+' : (ji == snapshot.size() - 2) ? '-' : ' ';
                         String status = job.isRunning() ? "Running" : "Done";
-                        out.println("[" + job.jobNum + "] " + status + " " + job.command);
+                        // status padded to 24 chars total
+                        String statusField = String.format("%-24s", status);
+                        out.println("[" + job.jobNum + "]" + marker + " " + statusField + job.command + " &");
                         out.flush();
-                        if (!job.isRunning()) it.remove();
                     }
+                    bgJobs.removeIf(j -> !j.isRunning());
                     if (parsed.stdoutFile != null) out.close();
                     if (parsed.stderrFile != null) err.close();
 
