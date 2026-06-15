@@ -26,7 +26,7 @@ public class Main {
                 line = line.substring(0, line.length() - 1).trim();
             }
 
-            String rawCmd = line; // save for job label
+            String rawCmd = background ? line + " &" : line; // save for job label
             List<String> tokens = tokenize(line);
             List<List<String>> stages = splitIntoStages(tokens);
 
@@ -385,11 +385,15 @@ public class Main {
                 break;
             }
             case "jobs": {
-                if (jobProcs.isEmpty()) {
-                    // print nothing
-                } else {
-                    for (Map.Entry<Integer, Process> e : jobProcs.entrySet()) {
-                        ps.println("[" + e.getKey() + "]+ Running                 " + jobCmds.get(e.getKey()));
+                if (!jobProcs.isEmpty()) {
+                    List<Integer> ids = new ArrayList<>(jobProcs.keySet());
+                    int last = ids.get(ids.size() - 1);
+                    int secondLast = ids.size() >= 2 ? ids.get(ids.size() - 2) : -1;
+                    for (int id : ids) {
+                        String flag = (id == last) ? "+" : (id == secondLast) ? "-" : " ";
+                        String cmd = jobCmds.get(id);
+                        if (!cmd.endsWith("&")) cmd = cmd + " &";
+                        ps.println("[" + id + "]" + flag + "  Running                 " + cmd);
                     }
                 }
                 break;
