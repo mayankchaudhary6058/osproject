@@ -1,4 +1,4 @@
-kimport java.io.*;
+import java.io.*;
 import java.util.*;
 
 public class Main {
@@ -25,7 +25,6 @@ public class Main {
         }
     }
 
-    // ---------------- Tokenizer ----------------
     static List<String> tokenize(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
@@ -78,7 +77,6 @@ public class Main {
         return stages;
     }
 
-    // ---------------- Single command (no pipeline) ----------------
     static void runSingle(List<String> cmd) throws Exception {
         if (cmd.isEmpty()) return;
         String name = cmd.get(0);
@@ -99,7 +97,6 @@ public class Main {
         }
     }
 
-    // ---------------- Pipeline ----------------
     static void runPipeline(List<List<String>> stages) throws Exception {
         int n = stages.size();
 
@@ -130,8 +127,6 @@ public class Main {
                 final List<String> fcmd  = cmd;
 
                 Thread t = new Thread(() -> {
-                    // Drain stdin concurrently so upstream stage never deadlocks
-                    // waiting for a reader that won't come (e.g. `type` ignores stdin)
                     Thread drainer = null;
                     if (fin != System.in) {
                         drainer = new Thread(() -> drainAndClose(fin));
@@ -172,7 +167,6 @@ public class Main {
                 }
                 processes.add(p);
 
-                // Feed process stdin from the upstream pipe
                 if (!isFirst) {
                     final InputStream src = stageIn;
                     Thread t = new Thread(() -> {
@@ -187,7 +181,6 @@ public class Main {
                     t.start();
                 }
 
-                // Forward process stdout into the downstream pipe
                 if (!isLast) {
                     final OutputStream dest = stageOut;
                     Thread t = new Thread(() -> {
@@ -217,7 +210,6 @@ public class Main {
         try { c.close(); } catch (IOException ignored) {}
     }
 
-    // ---------------- Builtins ----------------
     static void runBuiltin(List<String> cmd, InputStream in, OutputStream out) throws IOException {
         PrintStream ps = new PrintStream(out, true);
         String name = cmd.get(0);
