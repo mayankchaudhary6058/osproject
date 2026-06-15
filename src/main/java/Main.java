@@ -1,15 +1,13 @@
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
 public class Main {
     static final Set<String> BUILTINS = new HashSet<>(Arrays.asList("echo", "exit", "type", "pwd", "cd"));
     static String currentDir = System.getProperty("user.dir");
 
-    // Background job tracking
-    static final Map<Integer, Process> jobs = new LinkedHashMap<>();
-    static final AtomicInteger nextJobId = new AtomicInteger(1);
+    static final Map<Integer, Process> jobProcs   = new LinkedHashMap<>();
+    static final Map<Integer, String>  jobCmds    = new LinkedHashMap<>();
 
     public static void main(String[] args) throws Exception {
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
@@ -22,18 +20,18 @@ public class Main {
             line = line.trim();
             if (line.isEmpty()) continue;
 
-            // Check for background operator
             boolean background = false;
             if (line.endsWith("&")) {
                 background = true;
                 line = line.substring(0, line.length() - 1).trim();
             }
 
+            String rawCmd = line; // save for job label
             List<String> tokens = tokenize(line);
             List<List<String>> stages = splitIntoStages(tokens);
 
             if (background) {
-                runBackground(stages);
+                runBackground(stages, rawCmd);
             } else if (stages.size() == 1) {
                 runSingle(stages.get(0));
             } else {
@@ -42,36 +40,39 @@ public class Main {
         }
     }
 
-    // Reap finished background jobs and print their completion
     static void reapFinishedJobs() {
         List<Integer> done = new ArrayList<>();
-        for (Map.Entry<Integer, Process> e : jobs.entrySet()) {
-            if (!e.getValue().isAlive()) {
-                done.add(e.getKey());
-            }
+        for (Map.Entry<Integer, Process> e : jobProcs.entrySet()) {
+            if (!e.getValue().isAlive()) done.add(e.getKey());
         }
         for (int id : done) {
-            Process p = jobs.remove(id);
-            System.out.println("[" + id + "]+ Done");
+            jobProcs.remove(id);
+            String cmd = jobCmds.remove(id);
+            System.out.println("[" + id + "]+  Done                 " + cmd);
+            System.out.flush();
         }
     }
 
-    static void runBackground(List<List<String>> stages) throws Exception {
-        // For background, run the pipeline but don't wait
+    static int allocateJobId() {
+        int id = 1;
+        while (jobProcs.containsKey(id)) id++;
+        return id;
+    }
+
+    static void runBackground(List<List<String>> stages, String rawCmd) throws Exception {
         if (stages.size() == 1) {
             List<String> cmd = stages.get(0);
             if (cmd.isEmpty()) return;
             String name = cmd.get(0);
             if (BUILTINS.contains(name)) {
-                // Builtins in background: run in a thread, assign fake job
                 Thread t = new Thread(() -> {
                     try { runBuiltin(cmd, System.in, System.out); }
                     catch (Exception ignored) {}
                 });
                 t.setDaemon(true);
                 t.start();
-                // We can't easily assign a PID to a thread, use thread ID as placeholder
                 System.out.println("[1] " + ProcessHandle.current().pid());
+                System.out.flush();
                 return;
             }
             ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -82,49 +83,40 @@ public class Main {
             try {
                 Process p = pb.start();
                 int jobId = allocateJobId();
-                jobs.put(jobId, p);
+                jobProcs.put(jobId, p);
+                jobCmds.put(jobId, rawCmd);
                 System.out.println("[" + jobId + "] " + p.pid());
                 System.out.flush();
             } catch (IOException e) {
                 System.out.println(name + ": command not found");
             }
         } else {
-            // Pipeline in background
-            runPipelineBackground(stages);
-        }
-    }
-
-    static int allocateJobId() {
-        // Reuse lowest available job ID
-        int id = 1;
-        while (jobs.containsKey(id)) id++;
-        return id;
-    }
-
-    static void runPipelineBackground(List<List<String>> stages) throws Exception {
-        // Start pipeline detached, report job
-        boolean anyBuiltin = stages.stream()
-            .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
-
-        if (!anyBuiltin) {
-            List<ProcessBuilder> pbs = new ArrayList<>();
-            int n = stages.size();
-            for (int i = 0; i < n; i++) {
-                ProcessBuilder pb = new ProcessBuilder(stages.get(i));
-                pb.directory(new File(currentDir));
-                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                if (i == 0)     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                if (i == n - 1) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                pbs.add(pb);
+            boolean anyBuiltin = stages.stream()
+                .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
+            if (!anyBuiltin) {
+                int n = stages.size();
+                List<ProcessBuilder> pbs = new ArrayList<>();
+                for (int i = 0; i < n; i++) {
+                    ProcessBuilder pb = new ProcessBuilder(stages.get(i));
+                    pb.directory(new File(currentDir));
+                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    if (i == 0)     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                    if (i == n - 1) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    pbs.add(pb);
+                }
+                try {
+                    List<Process> procs = ProcessBuilder.startPipeline(pbs);
+                    Process last = procs.get(procs.size() - 1);
+                    int jobId = allocateJobId();
+                    jobProcs.put(jobId, last);
+                    jobCmds.put(jobId, rawCmd);
+                    System.out.println("[" + jobId + "] " + last.pid());
+                    System.out.flush();
+                } catch (IOException e) {
+                    System.out.println(stages.get(0).get(0) + ": command not found");
+                }
             }
-            List<Process> procs = ProcessBuilder.startPipeline(pbs);
-            Process last = procs.get(procs.size() - 1);
-            int jobId = allocateJobId();
-            jobs.put(jobId, last);
-            System.out.println("[" + jobId + "] " + last.pid());
-            System.out.flush();
         }
-        // Mixed builtin background pipelines: rare, skip for now
     }
 
     static List<String> tokenize(String input) {
@@ -202,7 +194,6 @@ public class Main {
     static void runPipeline(List<List<String>> stages) throws Exception {
         boolean anyBuiltin = stages.stream()
             .anyMatch(s -> !s.isEmpty() && BUILTINS.contains(s.get(0)));
-
         if (!anyBuiltin) {
             runPipelineExternal(stages);
         } else {
@@ -214,15 +205,13 @@ public class Main {
         int n = stages.size();
         List<ProcessBuilder> pbs = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            List<String> cmd = stages.get(i);
-            ProcessBuilder pb = new ProcessBuilder(cmd);
+            ProcessBuilder pb = new ProcessBuilder(stages.get(i));
             pb.directory(new File(currentDir));
             pb.redirectError(ProcessBuilder.Redirect.INHERIT);
             if (i == 0)     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
             if (i == n - 1) pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
             pbs.add(pb);
         }
-
         List<Process> processes;
         try {
             processes = ProcessBuilder.startPipeline(pbs);
@@ -230,7 +219,6 @@ public class Main {
             System.out.println(stages.get(0).get(0) + ": command not found");
             return;
         }
-
         Process last = processes.get(processes.size() - 1);
         List<Process> upstream = new ArrayList<>(processes.subList(0, processes.size() - 1));
         Thread watcher = new Thread(() -> {
@@ -239,14 +227,12 @@ public class Main {
         });
         watcher.setDaemon(true);
         watcher.start();
-
         for (Process p : processes) p.waitFor();
         watcher.join();
     }
 
     static void runPipelineMixed(List<List<String>> stages) throws Exception {
         int n = stages.size();
-
         PipedOutputStream[] pipeOut = new PipedOutputStream[n - 1];
         PipedInputStream[]  pipeIn  = new PipedInputStream[n - 1];
         for (int i = 0; i < n - 1; i++) {
@@ -263,7 +249,6 @@ public class Main {
             String  name    = cmd.get(0);
             boolean isFirst = (i == 0);
             boolean isLast  = (i == n - 1);
-
             InputStream  stageIn  = isFirst ? System.in  : pipeIn[i - 1];
             OutputStream stageOut = isLast  ? System.out : pipeOut[i];
 
@@ -303,10 +288,8 @@ public class Main {
             } else {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.directory(new File(currentDir));
-                pb.redirectInput(isFirst ? ProcessBuilder.Redirect.INHERIT
-                                         : ProcessBuilder.Redirect.PIPE);
-                pb.redirectOutput(isLast ? ProcessBuilder.Redirect.INHERIT
-                                         : ProcessBuilder.Redirect.PIPE);
+                pb.redirectInput(isFirst ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.PIPE);
+                pb.redirectOutput(isLast  ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.PIPE);
                 pb.redirectError(ProcessBuilder.Redirect.INHERIT);
 
                 Process p;
@@ -323,40 +306,28 @@ public class Main {
                 if (!isFirst) {
                     final InputStream src = stageIn;
                     Thread t = new Thread(() -> {
-                        try (OutputStream dest = p.getOutputStream()) {
-                            src.transferTo(dest);
-                        } catch (IOException ignored) {
-                        } finally {
-                            closeQuietly(src);
-                        }
+                        try (OutputStream dest = p.getOutputStream()) { src.transferTo(dest); }
+                        catch (IOException ignored) {}
+                        finally { closeQuietly(src); }
                     });
-                    threads.add(t);
-                    t.start();
+                    threads.add(t); t.start();
                 }
-
                 if (!isLast) {
                     final OutputStream dest = stageOut;
                     Thread t = new Thread(() -> {
-                        try (InputStream src = p.getInputStream()) {
-                            src.transferTo(dest);
-                        } catch (IOException ignored) {
-                        } finally {
-                            closeQuietly(dest);
-                        }
+                        try (InputStream src = p.getInputStream()) { src.transferTo(dest); }
+                        catch (IOException ignored) {}
+                        finally { closeQuietly(dest); }
                     });
-                    threads.add(t);
-                    t.start();
+                    threads.add(t); t.start();
                 }
-
                 if (isLast) {
                     final List<Process> allProcs = new ArrayList<>(processes);
                     final Process lastProc = p;
                     final PipedOutputStream[] allPipes = pipeOut;
                     Thread watcher = new Thread(() -> {
                         try { lastProc.waitFor(); } catch (InterruptedException ignored) {}
-                        for (Process up : allProcs) {
-                            if (up != lastProc) up.destroyForcibly();
-                        }
+                        for (Process up : allProcs) if (up != lastProc) up.destroyForcibly();
                         for (PipedOutputStream po : allPipes) closeQuietly(po);
                     });
                     watcher.setDaemon(true);
@@ -382,33 +353,26 @@ public class Main {
     static void runBuiltin(List<String> cmd, InputStream in, OutputStream out) throws IOException {
         PrintStream ps = new PrintStream(out, true);
         String name = cmd.get(0);
-
         switch (name) {
             case "echo":
                 ps.println(String.join(" ", cmd.subList(1, cmd.size())));
                 break;
-
             case "pwd":
                 ps.println(currentDir);
                 break;
-
             case "cd": {
                 String target = cmd.size() > 1 ? cmd.get(1) : System.getenv("HOME");
                 if ("~".equals(target)) target = System.getenv("HOME");
                 File dir = new File(target);
                 if (!dir.isAbsolute()) dir = new File(currentDir, target);
                 if (dir.isDirectory()) {
-                    try {
-                        currentDir = dir.getCanonicalPath();
-                    } catch (IOException e) {
-                        System.err.println("cd: " + target + ": No such file or directory");
-                    }
+                    try { currentDir = dir.getCanonicalPath(); }
+                    catch (IOException e) { System.err.println("cd: " + target + ": No such file or directory"); }
                 } else {
                     System.err.println("cd: " + target + ": No such file or directory");
                 }
                 break;
             }
-
             case "type": {
                 String arg = cmd.size() > 1 ? cmd.get(1) : "";
                 if (BUILTINS.contains(arg)) {
@@ -420,7 +384,6 @@ public class Main {
                 }
                 break;
             }
-
             case "exit":
                 ps.flush();
                 System.exit(0);
