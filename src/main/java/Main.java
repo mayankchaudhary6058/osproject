@@ -58,6 +58,7 @@ public class Main {
 
                 } else if (cmd.equals("echo")) {
                     PrintStream out = resolveOut(parsed.stdoutFile, parsed.stdoutAppend);
+                    PrintStream err = resolveErr(parsed.stderrFile, parsed.stderrAppend);
                     StringBuilder sb = new StringBuilder();
                     for (int i = 1; i < parsed.args.size(); i++) {
                         if (i > 1) sb.append(" ");
@@ -66,12 +67,15 @@ public class Main {
                     out.println(sb.toString());
                     out.flush();
                     if (parsed.stdoutFile != null) out.close();
+                    if (parsed.stderrFile != null) err.close();
 
                 } else if (cmd.equals("pwd")) {
                     PrintStream out = resolveOut(parsed.stdoutFile, parsed.stdoutAppend);
+                    PrintStream err = resolveErr(parsed.stderrFile, parsed.stderrAppend);
                     out.println(System.getProperty("user.dir"));
                     out.flush();
                     if (parsed.stdoutFile != null) out.close();
+                    if (parsed.stderrFile != null) err.close();
 
                 } else if (cmd.equals("type")) {
                     PrintStream out = resolveOut(parsed.stdoutFile, parsed.stdoutAppend);
@@ -100,6 +104,7 @@ public class Main {
 
                 } else if (cmd.equals("jobs")) {
                     PrintStream out = resolveOut(parsed.stdoutFile, parsed.stdoutAppend);
+                    PrintStream err = resolveErr(parsed.stderrFile, parsed.stderrAppend);
                     Iterator<Job> it = bgJobs.iterator();
                     while (it.hasNext()) {
                         Job job = it.next();
@@ -109,6 +114,7 @@ public class Main {
                         if (!job.isRunning()) it.remove();
                     }
                     if (parsed.stdoutFile != null) out.close();
+                    if (parsed.stderrFile != null) err.close();
 
                 } else if (cmd.equals("cd")) {
                     PrintStream err = resolveErr(parsed.stderrFile, parsed.stderrAppend);
