@@ -233,11 +233,24 @@ public class Main {
         }
         if (builders.isEmpty()) return;
 
-        // Java 9+ startPipeline handles pipe fd wiring automatically
+        // First process: inherit stdin from terminal
+        builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
+
+        // Last process: inherit stdout to terminal (unless already redirected to file)
+        ProcessBuilder last = builders.get(builders.size() - 1);
+        // Only set INHERIT if no file redirect was set for stdout
+        if (last.redirectOutput() == ProcessBuilder.Redirect.PIPE) {
+            last.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+        }
+
+        // Java 9+ startPipeline wires stdout->stdin between adjacent processes
         List<Process> processes = ProcessBuilder.startPipeline(builders);
 
-        // Wait for all processes to finish
-        for (Process p : processes) p.waitFor();
+        // Wait for all processes; wait on last first so head/tail pipelines terminate cleanly
+        processes.get(processes.size() - 1).waitFor();
+        for (int pi = 0; pi < processes.size() - 1; pi++) {
+            processes.get(pi).waitFor();
+        }
     }
 
     private static void runExternal(List<String> args,
